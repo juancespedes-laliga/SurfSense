@@ -9,10 +9,11 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme {
-	--font-sans: var(--font-roboto);
+	/* System stack: next/font/google is offline-hostile in Docker builds. */
+	--font-sans: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
 	/* No monospace webfont is loaded; this is a system stack, not a second
 	 * bundled font. Previously pointed at --font-geist-mono, which nothing
-	 * defines, so every font-mono usage silently fell back to Roboto. */
+	 * defines, so every font-mono usage silently fell back to the sans face. */
 	--font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 

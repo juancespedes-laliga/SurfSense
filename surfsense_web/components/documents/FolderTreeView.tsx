@@ -13,6 +13,7 @@ import type {
 } from "@/lib/documents/document-tree-types";
 import { DocumentNode } from "./DocumentNode";
 import { FolderNode } from "./FolderNode";
+import { docBucket, IndexingStatusBar, type StatusFilter } from "./IndexingStatusBar";
 
 export interface FolderTreeViewProps {
 	folders: FolderDisplay[];
@@ -92,6 +93,17 @@ export function FolderTreeView({
 	const docsByFolder = useMemo(() => groupBy(documents, (d) => d.folderId ?? "root"), [documents]);
 
 	const [openContextMenuId, setOpenContextMenuId] = useState<string | null>(null);
+	const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+
+	const visibleDocuments = useMemo(() => {
+		if (statusFilter === "all") return documents;
+		return documents.filter((doc) => docBucket(doc) === statusFilter);
+	}, [documents, statusFilter]);
+
+	const visibleDocsByFolder = useMemo(
+		() => groupBy(visibleDocuments, (d) => d.folderId ?? "root"),
+		[visibleDocuments]
+	);
 
 	// Single subscription for rename state — derived boolean passed to each FolderNode
 	const [renamingFolderId, setRenamingFolderId] = useAtom(renamingFolderIdAtom);
@@ -126,6 +138,19 @@ export function FolderTreeView({
 		for (const f of folders) map[f.id] = f;
 		return map;
 	}, [folders]);
+
+	const foldersWithVisibleDocs = useMemo(() => {
+		const ids = new Set<number>();
+		for (const doc of visibleDocuments) {
+			let folderId = doc.folderId;
+			while (folderId != null) {
+				if (ids.has(folderId)) break;
+				ids.add(folderId);
+				folderId = folderMap[folderId]?.parentId ?? null;
+			}
+		}
+		return ids;
+	}, [visibleDocuments, folderMap]);
 
 	const folderProcessingStates = useMemo(() => {
 		const states: Record<number, "idle" | "processing" | "failed"> = {};
@@ -204,7 +229,7 @@ export function FolderTreeView({
 		const childFolders = (foldersByParent[key] ?? [])
 			.slice()
 			.sort((a, b) => a.position.localeCompare(b.position));
-		const childDocs = docsByFolder[key] ?? [];
+		const childDocs = visibleDocsByFolder[key] ?? [];
 
 		const nodes: React.ReactNode[] = [];
 
@@ -216,6 +241,9 @@ export function FolderTreeView({
 			};
 
 			const isExpanded = expandedIds.has(f.id);
+			if (statusFilter !== "all" && !foldersWithVisibleDocs.has(f.id)) {
+				continue;
+			}
 
 			nodes.push(
 				<FolderNode
@@ -264,7 +292,14 @@ export function FolderTreeView({
 
 	return (
 		<DndProvider backend={HTML5Backend}>
-			<div className="px-2 py-1">{treeNodes}</div>
+			<div className="flex min-h-0 flex-col">
+				<IndexingStatusBar
+					documents={documents}
+					filter={statusFilter}
+					onFilterChange={setStatusFilter}
+				/>
+				<div className="px-2 py-1">{treeNodes}</div>
+			</div>
 		</DndProvider>
 	);
 }

@@ -1,7 +1,17 @@
 "use client";
 
 import { useAtom } from "jotai";
-import { ChevronDown, Crown, Dot, File as FileIcon, FolderOpen, X, Zap } from "lucide-react";
+import {
+	ChevronDown,
+	Crown,
+	Dot,
+	Eye,
+	File as FileIcon,
+	FileText,
+	FolderOpen,
+	X,
+	Zap,
+} from "lucide-react";
 
 import { useTranslations } from "next-intl";
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,6 +25,16 @@ import {
 	AccordionItem,
 	AccordionTrigger,
 } from "@/components/ui/accordion";
+import {
+	AlertDialog,
+	AlertDialogAction,
+	AlertDialogCancel,
+	AlertDialogContent,
+	AlertDialogDescription,
+	AlertDialogFooter,
+	AlertDialogHeader,
+	AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -25,7 +45,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
 import type { ProcessingMode } from "@/contracts/types/document.types";
 import { useElectronAPI } from "@/hooks/use-platform";
 import { documentsApiService } from "@/lib/apis/documents-api.service";
@@ -121,9 +140,6 @@ function flattenTree(
 const FOLDER_BATCH_SIZE_BYTES = 20 * 1024 * 1024;
 const FOLDER_BATCH_MAX_FILES = 10;
 
-const toggleRowClass =
-	"flex items-center justify-between rounded-lg bg-slate-400/5 dark:bg-white/5 p-3";
-
 export function DocumentUploadTab({
 	workspaceId,
 	onSuccess,
@@ -135,7 +151,19 @@ export function DocumentUploadTab({
 	const [uploadProgress, setUploadProgress] = useState(0);
 	const [accordionValue, setAccordionValue] = useState<string>("");
 	const [useVisionLlm, setUseVisionLlm] = useState(false);
+	const [visionDisableOpen, setVisionDisableOpen] = useState(false);
 	const [processingMode, setProcessingMode] = useState<ProcessingMode>("basic");
+
+	const requestVisionMode = useCallback(
+		(enabled: boolean) => {
+			if (!enabled && useVisionLlm) {
+				setVisionDisableOpen(true);
+				return;
+			}
+			setUseVisionLlm(enabled);
+		},
+		[useVisionLlm]
+	);
 	const [uploadDocumentMutation] = useAtom(uploadDocumentMutationAtom);
 	const { mutate: uploadDocuments, isPending: isUploading } = uploadDocumentMutation;
 	const fileInputRef = useRef<HTMLInputElement>(null);
@@ -689,15 +717,70 @@ export function DocumentUploadTab({
 						</div>
 					)}
 
-					<div className={toggleRowClass}>
-						<div className="space-y-0.5">
-							<p className="font-medium text-sm">Enable Vision LLM</p>
-							<p className="text-xs text-muted-foreground">
-								Describes images using AI vision (costly, slower)
-							</p>
+					<div className="space-y-1.5">
+						<p className="font-medium text-sm px-1">{t("image_reading")}</p>
+						<p className="text-xs text-muted-foreground px-1">{t("image_reading_hint")}</p>
+						<div className="grid grid-cols-2 gap-2">
+							<Button
+								type="button"
+								onClick={() => requestVisionMode(false)}
+								variant="ghost"
+								disabled={isAnyUploading}
+								className={`h-auto w-full items-start justify-start whitespace-normal rounded-lg border p-3 text-left transition-colors hover:bg-transparent hover:text-foreground ${
+									!useVisionLlm
+										? "border-primary bg-primary/5"
+										: "border-border hover:border-muted-foreground/50"
+								}`}
+							>
+								<FileText
+									className={`h-4 w-4 mt-0.5 shrink-0 ${!useVisionLlm ? "text-primary" : "text-muted-foreground"}`}
+								/>
+								<div className="space-y-0.5 min-w-0">
+									<p className="font-medium text-sm">{t("vision_off")}</p>
+									<p className="text-xs text-muted-foreground">{t("vision_off_desc")}</p>
+								</div>
+							</Button>
+							<Button
+								type="button"
+								onClick={() => requestVisionMode(true)}
+								variant="ghost"
+								disabled={isAnyUploading}
+								className={`h-auto w-full items-start justify-start whitespace-normal rounded-lg border p-3 text-left transition-colors hover:bg-transparent hover:text-foreground ${
+									useVisionLlm
+										? "border-violet-500 bg-violet-500/5"
+										: "border-border hover:border-muted-foreground/50"
+								}`}
+							>
+								<Eye
+									className={`h-4 w-4 mt-0.5 shrink-0 ${useVisionLlm ? "text-violet-500" : "text-muted-foreground"}`}
+								/>
+								<div className="space-y-0.5 min-w-0">
+									<p className="font-medium text-sm">{t("vision_on")}</p>
+									<p className="text-xs text-muted-foreground">{t("vision_on_desc")}</p>
+								</div>
+							</Button>
 						</div>
-						<Switch checked={useVisionLlm} onCheckedChange={setUseVisionLlm} />
 					</div>
+
+					<AlertDialog open={visionDisableOpen} onOpenChange={setVisionDisableOpen}>
+						<AlertDialogContent>
+							<AlertDialogHeader>
+								<AlertDialogTitle>{t("vision_disable_title")}</AlertDialogTitle>
+								<AlertDialogDescription>{t("vision_disable_desc")}</AlertDialogDescription>
+							</AlertDialogHeader>
+							<AlertDialogFooter>
+								<AlertDialogCancel>{t("vision_disable_keep")}</AlertDialogCancel>
+								<AlertDialogAction
+									onClick={() => {
+										setUseVisionLlm(false);
+										setVisionDisableOpen(false);
+									}}
+								>
+									{t("vision_disable_confirm")}
+								</AlertDialogAction>
+							</AlertDialogFooter>
+						</AlertDialogContent>
+					</AlertDialog>
 
 					<div className="space-y-1.5">
 						<p className="font-medium text-sm px-1">{t("processing_mode")}</p>

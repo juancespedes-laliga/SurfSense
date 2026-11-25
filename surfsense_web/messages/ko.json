@@ -352,7 +352,17 @@
 		"create_shared_note": "공유 노트 생성",
 		"processing_documents": "문서 처리 중...",
 		"delete_in_progress_warning": "{count}개의 문서가 대기 중이거나 처리 중이어서 삭제할 수 없습니다.",
-		"delete_conflict_error": "{count}개의 문서가 처리를 시작했습니다. 잠시 후 다시 시도해주세요."
+		"delete_conflict_error": "{count}개의 문서가 처리를 시작했습니다. 잠시 후 다시 시도해주세요.",
+		"status_all": "All",
+		"status_indexed": "Indexed",
+		"status_indexing": "Indexing",
+		"status_queued": "Queued",
+		"status_failed": "Failed",
+		"status_toolbar_aria": "Filter documents by indexing status",
+		"status_indexed_tooltip": "Ready to search and cite",
+		"status_indexing_tooltip": "Extracting text and building search chunks",
+		"status_queued_tooltip": "Waiting to be indexed",
+		"status_failed_tooltip": "Indexing failed"
 	},
 	"add_connector": {
 		"title": "도구 연결하기",
@@ -424,7 +434,17 @@
 		"basic_mode": "기본",
 		"basic_mode_desc": "표준 처리 (페이지당 1 크레딧)",
 		"premium_mode": "프리미엄",
-		"premium_mode_desc": "금융, 의료, 법률 문서에 최적화 (페이지당 10 크레딧)"
+		"premium_mode_desc": "금융, 의료, 법률 문서에 최적화 (페이지당 10 크레딧)",
+		"image_reading": "Images in documents",
+		"image_reading_hint": "Choose how tables and figures embedded as images are handled. Vision is slower and costs more.",
+		"vision_off": "Text only",
+		"vision_off_desc": "Skip images; faster and cheaper",
+		"vision_on": "Read images (Vision)",
+		"vision_on_desc": "OCR/describe tables and figures in files",
+		"vision_disable_title": "Turn off image reading?",
+		"vision_disable_desc": "Tables and charts pasted as images will not be indexed. Text and real tables still will.",
+		"vision_disable_keep": "Keep Vision on",
+		"vision_disable_confirm": "Use text only"
 	},
 	"add_webpage": {
 		"title": "크롤링할 웹페이지 추가",

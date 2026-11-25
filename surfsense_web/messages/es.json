@@ -352,7 +352,17 @@
 		"create_shared_note": "Crear nota compartida",
 		"processing_documents": "Procesando documentos...",
 		"delete_in_progress_warning": "{count} documento(s) están pendientes o en proceso y no se pueden eliminar.",
-		"delete_conflict_error": "{count} documento(s) comenzaron a procesarse. Inténtelo de nuevo más tarde."
+		"delete_conflict_error": "{count} documento(s) comenzaron a procesarse. Inténtelo de nuevo más tarde.",
+		"status_all": "Todos",
+		"status_indexed": "Indexado",
+		"status_indexing": "Indexando",
+		"status_queued": "En cola",
+		"status_failed": "Falló",
+		"status_toolbar_aria": "Filtrar documentos por estado de indexación",
+		"status_indexed_tooltip": "Listo para buscar y citar",
+		"status_indexing_tooltip": "Extrayendo texto y creando fragmentos de búsqueda",
+		"status_queued_tooltip": "Esperando indexación",
+		"status_failed_tooltip": "La indexación falló"
 	},
 	"add_connector": {
 		"title": "Conecta tus herramientas",
@@ -424,7 +434,17 @@
 		"basic_mode": "Básico",
 		"basic_mode_desc": "Procesamiento estándar (1 crédito por página)",
 		"premium_mode": "Premium",
-		"premium_mode_desc": "Mejorado para documentos financieros, médicos y legales (10 créditos por página)"
+		"premium_mode_desc": "Mejorado para documentos financieros, médicos y legales (10 créditos por página)",
+		"image_reading": "Imágenes en documentos",
+		"image_reading_hint": "Elige cómo se tratan tablas y figuras pegadas como imagen. Vision es más lento y cuesta más.",
+		"vision_off": "Solo texto",
+		"vision_off_desc": "Omite imágenes; más rápido y barato",
+		"vision_on": "Leer imágenes (Vision)",
+		"vision_on_desc": "OCR/describe tablas y figuras en los archivos",
+		"vision_disable_title": "¿Desactivar lectura de imágenes?",
+		"vision_disable_desc": "Las tablas y gráficos pegados como imagen no se indexarán. El texto y las tablas reales sí.",
+		"vision_disable_keep": "Mantener Vision",
+		"vision_disable_confirm": "Usar solo texto"
 	},
 	"add_webpage": {
 		"title": "Agregar páginas web para rastreo",

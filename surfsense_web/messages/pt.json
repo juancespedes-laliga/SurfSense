@@ -352,7 +352,17 @@
 		"create_shared_note": "Criar nota compartilhada",
 		"processing_documents": "Processando documentos...",
 		"delete_in_progress_warning": "{count} documento(s) estão pendentes ou em processamento e não podem ser excluídos.",
-		"delete_conflict_error": "{count} documento(s) começaram a ser processados. Tente novamente mais tarde."
+		"delete_conflict_error": "{count} documento(s) começaram a ser processados. Tente novamente mais tarde.",
+		"status_all": "All",
+		"status_indexed": "Indexed",
+		"status_indexing": "Indexing",
+		"status_queued": "Queued",
+		"status_failed": "Failed",
+		"status_toolbar_aria": "Filter documents by indexing status",
+		"status_indexed_tooltip": "Ready to search and cite",
+		"status_indexing_tooltip": "Extracting text and building search chunks",
+		"status_queued_tooltip": "Waiting to be indexed",
+		"status_failed_tooltip": "Indexing failed"
 	},
 	"add_connector": {
 		"title": "Conecte suas ferramentas",
@@ -424,7 +434,17 @@
 		"basic_mode": "Básico",
 		"basic_mode_desc": "Processamento padrão (1 crédito por página)",
 		"premium_mode": "Premium",
-		"premium_mode_desc": "Aprimorado para documentos financeiros, médicos e jurídicos (10 créditos por página)"
+		"premium_mode_desc": "Aprimorado para documentos financeiros, médicos e jurídicos (10 créditos por página)",
+		"image_reading": "Images in documents",
+		"image_reading_hint": "Choose how tables and figures embedded as images are handled. Vision is slower and costs more.",
+		"vision_off": "Text only",
+		"vision_off_desc": "Skip images; faster and cheaper",
+		"vision_on": "Read images (Vision)",
+		"vision_on_desc": "OCR/describe tables and figures in files",
+		"vision_disable_title": "Turn off image reading?",
+		"vision_disable_desc": "Tables and charts pasted as images will not be indexed. Text and real tables still will.",
+		"vision_disable_keep": "Keep Vision on",
+		"vision_disable_confirm": "Use text only"
 	},
 	"add_webpage": {
 		"title": "Adicionar páginas web para rastreamento",

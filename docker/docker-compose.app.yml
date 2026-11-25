@@ -120,7 +120,7 @@ services:
       context: ../surfsense_web
       target: runner
       args:
-        # Webpack instead of Turbopack: Turbopack fails loading the Google Roboto font on this network.
+        # Webpack: default Turbopack path was flaky on this host; keep the larger heap.
         NEXT_BUILD_FLAGS: "--webpack"
         BUILD_NODE_OPTIONS: "--max-old-space-size=4096"
     ports:

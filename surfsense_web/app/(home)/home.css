@@ -40,6 +40,8 @@
 	 * moved to the site design yet; a narrower bar would read as broken over
 	 * their wider content. `.ss-home` overrides it below. */
 	--home-max: 88rem;
+	/* ponytail: was Fraunces via next/font/google; offline Docker builds. */
+	--font-brand: ui-serif, "Iowan Old Style", Palatino, Georgia, serif;
 }
 
 .ss-home {

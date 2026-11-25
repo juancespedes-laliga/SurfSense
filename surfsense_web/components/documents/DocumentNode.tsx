@@ -2,6 +2,7 @@
 
 import {
 	AlertCircle,
+	CheckCircle2,
 	Clock,
 	Download,
 	Eye,
@@ -11,6 +12,7 @@ import {
 	RotateCcw,
 	Trash2,
 } from "lucide-react";
+import { useTranslations } from "next-intl";
 import React, { useCallback, useRef, useState } from "react";
 import { useDrag } from "react-dnd";
 import { getDocumentTypeIcon } from "@/components/documents/DocumentTypeIcon";
@@ -75,6 +77,7 @@ export const DocumentNode = React.memo(function DocumentNode({
 	contextMenuOpen,
 	onContextMenuOpenChange,
 }: DocumentNodeProps) {
+	const t = useTranslations("documents");
 	const statusState = doc.status?.state ?? "ready";
 	const isFailed = statusState === "failed";
 	const isProcessing = statusState === "pending" || statusState === "processing";
@@ -84,6 +87,22 @@ export const DocumentNode = React.memo(function DocumentNode({
 	const isSelectable = canMention && !isUnavailable;
 	const canDownload = !!onDownload && isDownloadableDocumentType(doc.document_type);
 	const isMobile = useIsMobile();
+	const statusLabel =
+		statusState === "pending"
+			? t("status_queued")
+			: statusState === "processing"
+				? t("status_indexing")
+				: statusState === "failed"
+					? t("status_failed")
+					: t("status_indexed");
+	const statusTooltip =
+		statusState === "pending"
+			? t("status_queued_tooltip")
+			: statusState === "processing"
+				? t("status_indexing_tooltip")
+				: statusState === "failed"
+					? doc.status?.reason || t("status_failed_tooltip")
+					: t("status_indexed_tooltip");
 
 	const handleCheckChange = useCallback(() => {
 		if (isSelectable) {
@@ -164,7 +183,7 @@ export const DocumentNode = React.memo(function DocumentNode({
 											<Clock className="h-3.5 w-3.5 text-muted-foreground/60" />
 										</span>
 									</TooltipTrigger>
-									<TooltipContent side="top">Pending: waiting to be synced</TooltipContent>
+									<TooltipContent side="top">{statusTooltip}</TooltipContent>
 								</Tooltip>
 							);
 						}
@@ -176,7 +195,7 @@ export const DocumentNode = React.memo(function DocumentNode({
 											<Spinner size="xs" className="text-primary" />
 										</span>
 									</TooltipTrigger>
-									<TooltipContent side="top">Syncing</TooltipContent>
+									<TooltipContent side="top">{statusTooltip}</TooltipContent>
 								</Tooltip>
 							);
 						}
@@ -188,9 +207,7 @@ export const DocumentNode = React.memo(function DocumentNode({
 											<AlertCircle className="h-3.5 w-3.5 text-destructive" />
 										</span>
 									</TooltipTrigger>
-									<TooltipContent side="top">
-										{doc.status?.reason || "Processing failed"}
-									</TooltipContent>
+									<TooltipContent side="top">{statusTooltip}</TooltipContent>
 								</Tooltip>
 							);
 						}
@@ -239,9 +256,23 @@ export const DocumentNode = React.memo(function DocumentNode({
 						onOpenChange={handleTitleTooltipOpenChange}
 					>
 						<TooltipTrigger asChild>
-							<span className="flex h-full min-w-0 flex-1 items-center text-left font-normal text-inherit">
+							<span className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left font-normal text-inherit">
 								<span ref={titleRef} className="min-w-0 flex-1 truncate">
 									{doc.title}
+								</span>
+								<span
+									className={cn(
+										"inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-px text-[10px] font-medium leading-none",
+										statusState === "ready" &&
+											"bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+										statusState === "processing" && "bg-primary/10 text-primary",
+										statusState === "pending" && "bg-muted text-muted-foreground",
+										statusState === "failed" && "bg-destructive/10 text-destructive"
+									)}
+									title={statusTooltip}
+								>
+									{statusState === "ready" ? <CheckCircle2 className="h-2.5 w-2.5" /> : null}
+									{statusLabel}
 								</span>
 							</span>
 						</TooltipTrigger>
