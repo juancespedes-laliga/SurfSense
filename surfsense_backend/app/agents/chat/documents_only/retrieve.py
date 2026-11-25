@@ -19,6 +19,11 @@ from app.agents.chat.shared.context import SurfSenseContextSchema
 from app.db import shielded_async_session
 from app.services.reranker_service import RerankerService
 
+from .follow_section_refs import (
+    documents_needing_follow_up,
+    follow_up_query,
+    merge_document_hits,
+)
 from .section_tail import with_section_tails
 from .state import DocumentsOnlyState
 
@@ -100,6 +105,21 @@ def build_retrieve_node(workspace_id: int):
                 top_k=_TOP_K,
             )
             hits = await with_section_tails(session, hits)
+            # Cross-refs ("ver apartado 9") are far from the section body;
+            # one scoped follow-up per turn pulls that body into context.
+            follow_docs = documents_needing_follow_up(hits)
+            follow_query = follow_up_query(query, hits)
+            if follow_docs and follow_query:
+                follow_hits = await search_chunks(
+                    session,
+                    workspace_id=workspace_id,
+                    query=follow_query,
+                    scope=SearchScope(document_ids=follow_docs),
+                    top_k=_TOP_K,
+                )
+                hits = await with_section_tails(
+                    session, merge_document_hits(hits, follow_hits)
+                )
         rendered = await asyncio.to_thread(
             build_context, query, hits, registry, reranker=reranker
         )
