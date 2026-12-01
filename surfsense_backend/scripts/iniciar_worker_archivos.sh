@@ -22,6 +22,12 @@ MB_POR_PROCESO=${MB_POR_PROCESO:-1400}
 MB_BASE=${MB_BASE:-1024}
 
 USABLES=$(( NUCLEOS - LIBRES ))
+# Si Docker limita los nucleos del contenedor (cpus: en el compose), no pasarse.
+read -r CUOTA PERIODO < /sys/fs/cgroup/cpu.max 2>/dev/null || CUOTA=max
+if [ "$CUOTA" != "max" ] && [ -n "$PERIODO" ]; then
+    LIMITE_CPU=$(( CUOTA / PERIODO ))
+    [ "$LIMITE_CPU" -lt "$USABLES" ] && USABLES=$LIMITE_CPU
+fi
 [ "$USABLES" -lt 1 ] && USABLES=1
 
 # Limite de RAM del contenedor (mem_limit); si no tiene, la RAM total visible.

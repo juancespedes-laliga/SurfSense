@@ -1187,7 +1187,8 @@ class Config:
         os.getenv("ETL_CACHE_ENABLED", "false").strip().lower() == "true"
     )
     # Bump to invalidate every cached entry after a parser/behaviour change.
-    ETL_CACHE_PARSER_VERSION = int(os.getenv("ETL_CACHE_PARSER_VERSION", "1"))
+    # 2: Docling attaches OCR'd text of images in Office files.
+    ETL_CACHE_PARSER_VERSION = int(os.getenv("ETL_CACHE_PARSER_VERSION", "2"))
     ETL_CACHE_TTL_DAYS = int(os.getenv("ETL_CACHE_TTL_DAYS", "90"))
     ETL_CACHE_MAX_TOTAL_MB = int(os.getenv("ETL_CACHE_MAX_TOTAL_MB", "5120"))
     ETL_CACHE_EVICTION_BATCH = int(os.getenv("ETL_CACHE_EVICTION_BATCH", "500"))

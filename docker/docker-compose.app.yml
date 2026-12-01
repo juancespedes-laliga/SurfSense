@@ -128,6 +128,10 @@ services:
     # Keeps an out-of-memory kill inside this container (the file's task is
     # requeued) instead of taking down the database or the API.
     mem_limit: ${ARCHIVOS_MEM_LIMIT:-5g}
+    # Hard CPU cap (cores - 2 on this 14-core host). Some OCR/ML libraries
+    # ignore the per-process thread settings; without this cap they took every
+    # core and the API stalled (a chat reply stayed "streaming" ~1 min).
+    cpus: ${ARCHIVOS_CPUS:-12}
     depends_on:
       backend:
         condition: service_healthy

@@ -6,6 +6,7 @@ SSL-safe implementation with pre-downloaded models
 
 import logging
 import os
+import re
 import ssl
 import threading
 from typing import Any
@@ -150,6 +151,14 @@ class DoclingService:
             # across calls, so serialize access in case two run at once.
             with self._convert_lock:
                 result = self.converter.convert(file_path)
+                # Office files (DOCX/XLSX/PPTX) skip OCR in Docling; read the
+                # text inside their images here. PDFs are OCR'd by the pipeline.
+                if (
+                    getattr(result, "document", None) is not None
+                    and _image_ocr_enabled()
+                    and not str(file_path).lower().endswith(".pdf")
+                ):
+                    add_image_text_captions(result.document, filename or file_path)
 
             # Extract content using version-safe methods
             content = None
@@ -192,6 +201,111 @@ class DoclingService:
 
             logger.error(f"Full traceback: {traceback.format_exc()}")
             raise RuntimeError(f"Docling processing failed: {e}") from e
+
+
+# ── Text inside images of Office files ─────────────────────────────────
+# Docling's DOCX/XLSX/PPTX backends keep pictures but never OCR them, so a
+# table pasted as an image (e.g. "the 5 moments for hand hygiene") reaches
+# the index as a bare "<!-- image -->". Its OCR text is attached as the
+# picture's caption, which the markdown export prints right where the image
+# sits, so the text stays next to its heading in the chunks.
+
+# Icons, bullets and step photos: no useful text, ~1 s of OCR each.
+_OCR_MIN_SIDE_PX = 100
+_OCR_MIN_AREA_PX = 60_000
+# RapidOCR confidence below this is mostly noise on photos.
+_OCR_MIN_SCORE = 0.5
+# Less than this many letters/digits in total is not worth indexing.
+_OCR_MIN_CHARS = 15
+_OCR_CAPTION_PREFIX = "Texto en la imagen:"
+_HAS_LATIN_OR_DIGIT = re.compile(r"[0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ]")
+
+_ocr_engine: Any = None
+_ocr_engine_lock = threading.Lock()
+
+
+def _image_ocr_enabled() -> bool:
+    return os.getenv("DOCLING_IMAGE_OCR", "true").strip().lower() != "false"
+
+
+def _get_ocr_engine() -> Any:
+    """Process-wide RapidOCR instance (the engine Docling itself uses for PDFs)."""
+    global _ocr_engine
+    if _ocr_engine is None:
+        with _ocr_engine_lock:
+            if _ocr_engine is None:
+                from rapidocr import RapidOCR
+
+                # onnxruntime defaults to one thread per core in every worker
+                # process, ignoring OMP_NUM_THREADS; cap it to this process's
+                # share so parallel indexing leaves CPU for the API.
+                threads = int(os.getenv("OMP_NUM_THREADS", "0") or 0)
+                params = (
+                    {
+                        "EngineConfig.onnxruntime.intra_op_num_threads": threads,
+                        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+                    }
+                    if threads > 0
+                    else None
+                )
+                _ocr_engine = RapidOCR(params=params)
+    return _ocr_engine
+
+
+def _ocr_lines(image: Any) -> list[str]:
+    """OCR one PIL image; keep confident lines that contain real characters."""
+    import numpy as np
+
+    output = _get_ocr_engine()(np.array(image.convert("RGB")))
+    texts = list(getattr(output, "txts", None) or [])
+    scores = list(getattr(output, "scores", None) or [1.0] * len(texts))
+    return [
+        text.strip()
+        for text, score in zip(texts, scores, strict=False)
+        if score >= _OCR_MIN_SCORE and _HAS_LATIN_OR_DIGIT.search(text or "")
+    ]
+
+
+def add_image_text_captions(document: Any, filename: str) -> int:
+    """Attach OCR'd image text to each picture as a caption.
+
+    Best-effort: a picture that fails to load or OCR is left as it was.
+    Returns how many pictures got text.
+    """
+    from docling_core.types.doc import DocItemLabel, PictureItem
+
+    pictures = [
+        item
+        for item, _level in document.iterate_items()
+        if isinstance(item, PictureItem)
+    ]
+    added = 0
+    for picture in pictures:
+        try:
+            image = picture.get_image(document)
+            if image is None:
+                continue
+            width, height = image.size
+            if (
+                min(width, height) < _OCR_MIN_SIDE_PX
+                or width * height < _OCR_MIN_AREA_PX
+            ):
+                continue
+            lines = _ocr_lines(image)
+            if len(_HAS_LATIN_OR_DIGIT.findall(" ".join(lines))) < _OCR_MIN_CHARS:
+                continue
+            caption = document.add_text(
+                label=DocItemLabel.CAPTION,
+                text=f"{_OCR_CAPTION_PREFIX}\n" + "\n".join(lines),
+                parent=picture,
+            )
+            picture.captions.append(caption.get_ref())
+            added += 1
+        except Exception as e:
+            logger.warning(f"Image OCR skipped for a picture in {filename}: {e}")
+    if added:
+        logger.info(f"Image OCR: text from {added} image(s) in {filename}")
+    return added
 
 
 _docling_service: DoclingService | None = None

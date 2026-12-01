@@ -29,8 +29,18 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 CARPETA_POR_DEFECTO = r"\\160.1.1.230\Sistemas\Juan David\PRUEBAS_DOCUMENTOS_SURFSENSE"
 EXTENSIONES_POR_DEFECTO = ".pdf,.docx,.xlsx,.pptx"  # formatos que Docling sabe leer
-# Mismos excluidos que usa SurfSense para carpetas locales.
-EXCLUIDOS = [".git", "node_modules", "__pycache__", ".DS_Store", ".obsidian", ".trash"]
+# Mismos excluidos que usa SurfSense para carpetas locales, mas las carpetas de
+# la compartida que no se deben indexar. OBSOLETO guarda versiones viejas de los
+# documentos: indexarla mezcla normas vencidas en las respuestas del chat.
+EXCLUIDOS = [
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".DS_Store",
+    ".obsidian",
+    ".trash",
+    "OBSOLETO",
+]
 ESPERA_TRAS_ERROR = 300  # segundos antes de reintentar si la sincronizacion fallo
 
 
