@@ -559,6 +559,317 @@ def _build_connector_doc(
     )
 
 
+StatusReporter = Callable[[str], Awaitable[None]]
+
+# Queue served by the dedicated file-indexing worker (one task per file).
+LOCAL_FOLDER_FILES_QUEUE = (
+    f"{os.getenv('CELERY_TASK_DEFAULT_QUEUE', 'surfsense')}.archivos"
+)
+# Seconds between progress checks while the per-file tasks run.
+_PARALLEL_POLL_SECONDS = 3
+
+
+def _parallel_indexing_enabled() -> bool:
+    """Full scans fan files out to the file worker only when switched on."""
+    return (
+        os.getenv("LOCAL_FOLDER_PARALLEL_INDEXING", "false").strip().lower() == "true"
+    )
+
+
+async def _files_queue_has_consumer() -> bool:
+    """True when some running worker listens on the per-file queue.
+
+    Without one, dispatched tasks would wait forever, so the scan falls back
+    to indexing the files itself.
+    """
+    from app.celery_app import celery_app
+
+    def _check() -> bool:
+        try:
+            replies = celery_app.control.inspect(timeout=3).active_queues() or {}
+        except Exception:
+            return False
+        return any(
+            queue.get("name") == LOCAL_FOLDER_FILES_QUEUE
+            for queues in replies.values()
+            for queue in (queues or [])
+        )
+
+    return await asyncio.to_thread(_check)
+
+
+async def _quick_skip_existing(
+    session: AsyncSession,
+    existing_document: Document,
+    *,
+    workspace_id: int,
+    user_id: str,
+    file_path: str,
+    current_mtime: float,
+) -> tuple[bool, str | None]:
+    """Cheap unchanged-file checks (mtime, then raw bytes hash).
+
+    Returns ``(skipped, raw_hash)``; ``raw_hash`` is ``None`` when the mtime
+    check alone decided it.
+    """
+    stored_mtime = (existing_document.document_metadata or {}).get("mtime")
+    if stored_mtime and abs(current_mtime - stored_mtime) < 1.0:
+        if not DocumentStatus.is_state(existing_document.status, DocumentStatus.READY):
+            existing_document.status = DocumentStatus.ready()
+        # Backfill the viewable original for files synced before originals
+        # were stored.
+        await _store_original_file(
+            session,
+            document_id=existing_document.id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            file_path=file_path,
+            replace=False,
+        )
+        await session.commit()
+        return True, None
+
+    raw_hash = await asyncio.to_thread(_compute_raw_file_hash, file_path)
+    stored_raw_hash = (existing_document.document_metadata or {}).get("raw_file_hash")
+    if stored_raw_hash and stored_raw_hash == raw_hash:
+        meta = dict(existing_document.document_metadata or {})
+        meta["mtime"] = current_mtime
+        existing_document.document_metadata = meta
+        if not DocumentStatus.is_state(existing_document.status, DocumentStatus.READY):
+            existing_document.status = DocumentStatus.ready()
+        await session.commit()
+        return True, raw_hash
+
+    return False, raw_hash
+
+
+async def _try_quick_skip(
+    session: AsyncSession,
+    *,
+    workspace_id: int,
+    user_id: str,
+    folder_name: str,
+    file_path: str,
+    relative_path: str,
+) -> bool:
+    """True when the file is already indexed and unchanged (nothing to do)."""
+    uid_hash = compute_identifier_hash(
+        DocumentType.LOCAL_FOLDER_FILE.value,
+        f"{folder_name}:{relative_path}",
+        workspace_id,
+    )
+    existing = await check_document_by_unique_identifier(session, uid_hash)
+    if not existing:
+        return False
+    skipped, _raw_hash = await _quick_skip_existing(
+        session,
+        existing,
+        workspace_id=workspace_id,
+        user_id=user_id,
+        file_path=file_path,
+        current_mtime=os.stat(file_path).st_mtime,
+    )
+    return skipped
+
+
+async def index_scanned_file(
+    session: AsyncSession,
+    *,
+    workspace_id: int,
+    user_id: str,
+    folder_name: str,
+    folder_mapping: dict[str, int],
+    file_path: str,
+    relative_path: str,
+    report: StatusReporter | None = None,
+    progress_label: str = "",
+    quick_checks: bool = True,
+) -> str:
+    """Index one file of a scanned folder end to end and commit it.
+
+    Read -> chunk/embed -> commit, so the document is searchable as soon as
+    this returns. Used both inline by a full scan and by the per-file Celery
+    task (``quick_checks=False`` there: the scan already ran them).
+
+    Returns ``"indexed"``, ``"skipped"`` or ``"failed"``.
+    """
+
+    async def _say(msg: str) -> None:
+        if report:
+            with contextlib.suppress(Exception):
+                await report(msg)
+
+    name = Path(file_path).name
+    current_mtime = os.stat(file_path).st_mtime
+
+    unique_identifier = f"{folder_name}:{relative_path}"
+    unique_identifier_hash = compute_identifier_hash(
+        DocumentType.LOCAL_FOLDER_FILE.value,
+        unique_identifier,
+        workspace_id,
+    )
+    existing_document = await check_document_by_unique_identifier(
+        session, unique_identifier_hash
+    )
+
+    raw_hash: str | None = None
+    if existing_document and quick_checks:
+        skipped, raw_hash = await _quick_skip_existing(
+            session,
+            existing_document,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            file_path=file_path,
+            current_mtime=current_mtime,
+        )
+        if skipped:
+            return "skipped"
+
+    label = "modificado" if existing_document else "nuevo"
+    await _say(f"Leyendo archivo {progress_label}({label}): {name}")
+
+    etl_credit_service = EtlCreditService(session)
+    try:
+        estimated_pages, _billable = await _check_credits_or_skip(
+            etl_credit_service, user_id, file_path
+        )
+    except InsufficientCreditsError:
+        logger.warning(f"Insufficient credits, skipping: {file_path}")
+        return "failed"
+
+    try:
+        content, content_hash = await _compute_file_content_hash(
+            file_path, relative_path, workspace_id
+        )
+    except Exception as read_err:
+        logger.warning(f"Could not read {file_path}: {read_err}")
+        return "skipped"
+
+    if raw_hash is None:
+        raw_hash = await asyncio.to_thread(_compute_raw_file_hash, file_path)
+
+    if existing_document:
+        # Same content and already chunked: just remember the file so the
+        # next sweep skips it. A row left pending/processing by an
+        # interrupted run falls through and gets indexed now.
+        if existing_document.content_hash == content_hash and (
+            DocumentStatus.is_state(existing_document.status, DocumentStatus.READY)
+        ):
+            meta = dict(existing_document.document_metadata or {})
+            meta["mtime"] = current_mtime
+            meta["raw_file_hash"] = raw_hash
+            existing_document.document_metadata = meta
+            await session.commit()
+            return "skipped"
+
+        if existing_document.content_hash != content_hash:
+            await create_version_snapshot(session, existing_document)
+    elif not content.strip():
+        return "skipped"
+
+    connector_doc = _build_connector_doc(
+        title=name,
+        content=content,
+        relative_path=relative_path,
+        folder_name=folder_name,
+        workspace_id=workspace_id,
+        user_id=user_id,
+    )
+    parent_dir = str(Path(relative_path).parent)
+    if parent_dir == ".":
+        parent_dir = ""
+    connector_doc.folder_id = folder_mapping.get(parent_dir, folder_mapping.get(""))
+
+    await _say(f"Indexando archivo {progress_label}: {name}")
+    pipeline = IndexingPipelineService(session)
+    documents = await pipeline.prepare_for_indexing([connector_doc])
+    if not documents:
+        # Unchanged or duplicate content: nothing to chunk.
+        return "skipped"
+
+    document = documents[0]
+    result = await pipeline.index_unless_store_owns(document, connector_doc)
+
+    # A deferral (``None``) recorded the row for the store's indexer to chunk;
+    # still stamp mtime so the next sweep skips an unchanged file.
+    if result is None or DocumentStatus.is_state(result.status, DocumentStatus.READY):
+        doc_meta = dict(document.document_metadata or {})
+        doc_meta["mtime"] = current_mtime
+        doc_meta["raw_file_hash"] = raw_hash
+        document.document_metadata = doc_meta
+
+        await _store_original_file(
+            session,
+            document_id=document.id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            file_path=file_path,
+            replace=True,
+        )
+
+        final_pages = _compute_final_pages(
+            etl_credit_service, estimated_pages, len(content)
+        )
+        await etl_credit_service.charge_credits(user_id, final_pages)
+        await session.commit()
+        return "indexed"
+
+    return "failed"
+
+
+async def _index_files_in_parallel(
+    *,
+    workspace_id: int,
+    user_id: str,
+    folder_name: str,
+    folder_mapping: dict[str, int],
+    files: list[dict],
+    report: StatusReporter,
+) -> tuple[int, int, int]:
+    """Send one Celery task per file to the file worker and wait for them.
+
+    Each task commits its own document, so files become searchable as they
+    finish and an interrupted scan keeps everything already done.
+    Returns ``(indexed, skipped, failed)``.
+    """
+    from celery import group
+
+    from app.tasks.celery_tasks.document_tasks import index_local_folder_file_task
+
+    signatures = [
+        index_local_folder_file_task.s(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            folder_name=folder_name,
+            folder_mapping=folder_mapping,
+            file_path=f["path"],
+            relative_path=f["relative_path"],
+        ).set(queue=LOCAL_FOLDER_FILES_QUEUE)
+        for f in files
+    ]
+    group_result = await asyncio.to_thread(group(signatures).apply_async)
+
+    total = len(files)
+    last_done = -1
+    while not await asyncio.to_thread(group_result.ready):
+        done = await asyncio.to_thread(group_result.completed_count)
+        if done != last_done:
+            await report(f"Indexando en paralelo: {done} de {total} archivos listos")
+            last_done = done
+        await asyncio.sleep(_PARALLEL_POLL_SECONDS)
+
+    indexed = skipped = failed = 0
+    for task_result in group_result.results:
+        outcome = task_result.result if task_result.successful() else "failed"
+        if outcome == "indexed":
+            indexed += 1
+        elif outcome == "skipped":
+            skipped += 1
+        else:
+            failed += 1
+    return indexed, skipped, failed
+
+
 async def index_local_folder(
     session: AsyncSession,
     workspace_id: int,
@@ -700,7 +1011,6 @@ async def index_local_folder(
         skipped_count = 0
         failed_count = 0
 
-        etl_credit_service = EtlCreditService(session)
         total_files = len(files)
 
         async def _report(status_msg: str) -> None:
@@ -709,168 +1019,19 @@ async def index_local_folder(
                     await on_status_callback(status_msg)
 
         # ================================================================
-        # PHASE 1: Pre-filter files (mtime / content-hash), version changed
+        # PHASE 1: Delete documents no longer on disk
         # ================================================================
-        connector_docs: list[ConnectorDocument] = []
-        file_meta_map: dict[str, dict] = {}
-        seen_unique_hashes: set[str] = set()
+        # Cheap (only paths are compared), so it runs first: removed files
+        # disappear right away instead of after every file has been parsed.
+        seen_unique_hashes: set[str] = {
+            compute_identifier_hash(
+                DocumentType.LOCAL_FOLDER_FILE.value,
+                f"{folder_name}:{f['relative_path']}",
+                workspace_id,
+            )
+            for f in files
+        }
 
-        for file_pos, file_info in enumerate(files, start=1):
-            try:
-                relative_path = file_info["relative_path"]
-                file_path_abs = file_info["path"]
-
-                unique_identifier = f"{folder_name}:{relative_path}"
-                unique_identifier_hash = compute_identifier_hash(
-                    DocumentType.LOCAL_FOLDER_FILE.value,
-                    unique_identifier,
-                    workspace_id,
-                )
-                seen_unique_hashes.add(unique_identifier_hash)
-
-                existing_document = await check_document_by_unique_identifier(
-                    session, unique_identifier_hash
-                )
-
-                if existing_document:
-                    stored_mtime = (existing_document.document_metadata or {}).get(
-                        "mtime"
-                    )
-                    current_mtime = file_info["modified_at"].timestamp()
-
-                    if stored_mtime and abs(current_mtime - stored_mtime) < 1.0:
-                        if not DocumentStatus.is_state(
-                            existing_document.status, DocumentStatus.READY
-                        ):
-                            existing_document.status = DocumentStatus.ready()
-                        # Backfill the viewable original for files synced
-                        # before originals were stored.
-                        await _store_original_file(
-                            session,
-                            document_id=existing_document.id,
-                            workspace_id=workspace_id,
-                            user_id=user_id,
-                            file_path=file_path_abs,
-                            replace=False,
-                        )
-                        skipped_count += 1
-                        continue
-
-                    raw_hash = await asyncio.to_thread(
-                        _compute_raw_file_hash, file_path_abs
-                    )
-
-                    stored_raw_hash = (existing_document.document_metadata or {}).get(
-                        "raw_file_hash"
-                    )
-                    if stored_raw_hash and stored_raw_hash == raw_hash:
-                        meta = dict(existing_document.document_metadata or {})
-                        meta["mtime"] = current_mtime
-                        existing_document.document_metadata = meta
-                        if not DocumentStatus.is_state(
-                            existing_document.status, DocumentStatus.READY
-                        ):
-                            existing_document.status = DocumentStatus.ready()
-                        skipped_count += 1
-                        continue
-
-                    await _report(
-                        f"Leyendo archivo {file_pos} de {total_files} (modificado): {file_info['name']}"
-                    )
-                    try:
-                        estimated_pages, _billable = await _check_credits_or_skip(
-                            etl_credit_service, user_id, file_path_abs
-                        )
-                    except InsufficientCreditsError:
-                        logger.warning(
-                            f"Insufficient credits, skipping: {file_path_abs}"
-                        )
-                        failed_count += 1
-                        continue
-
-                    try:
-                        content, content_hash = await _compute_file_content_hash(
-                            file_path_abs,
-                            file_info["relative_path"],
-                            workspace_id,
-                        )
-                    except Exception as read_err:
-                        logger.warning(f"Could not read {file_path_abs}: {read_err}")
-                        skipped_count += 1
-                        continue
-
-                    if existing_document.content_hash == content_hash:
-                        meta = dict(existing_document.document_metadata or {})
-                        meta["mtime"] = current_mtime
-                        meta["raw_file_hash"] = raw_hash
-                        existing_document.document_metadata = meta
-                        if not DocumentStatus.is_state(
-                            existing_document.status, DocumentStatus.READY
-                        ):
-                            existing_document.status = DocumentStatus.ready()
-                        skipped_count += 1
-                        continue
-
-                    await create_version_snapshot(session, existing_document)
-                else:
-                    await _report(
-                        f"Leyendo archivo {file_pos} de {total_files} (nuevo): {file_info['name']}"
-                    )
-                    try:
-                        estimated_pages, _billable = await _check_credits_or_skip(
-                            etl_credit_service, user_id, file_path_abs
-                        )
-                    except InsufficientCreditsError:
-                        logger.warning(
-                            f"Insufficient credits, skipping: {file_path_abs}"
-                        )
-                        failed_count += 1
-                        continue
-
-                    try:
-                        content, content_hash = await _compute_file_content_hash(
-                            file_path_abs,
-                            file_info["relative_path"],
-                            workspace_id,
-                        )
-                    except Exception as read_err:
-                        logger.warning(f"Could not read {file_path_abs}: {read_err}")
-                        skipped_count += 1
-                        continue
-
-                    if not content.strip():
-                        skipped_count += 1
-                        continue
-
-                    raw_hash = await asyncio.to_thread(
-                        _compute_raw_file_hash, file_path_abs
-                    )
-
-                doc = _build_connector_doc(
-                    title=file_info["name"],
-                    content=content,
-                    relative_path=relative_path,
-                    folder_name=folder_name,
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                )
-                connector_docs.append(doc)
-                file_meta_map[unique_identifier] = {
-                    "relative_path": relative_path,
-                    "path": file_path_abs,
-                    "mtime": file_info["modified_at"].timestamp(),
-                    "estimated_pages": estimated_pages,
-                    "content_length": len(content),
-                    "raw_file_hash": raw_hash,
-                }
-
-            except Exception as e:
-                logger.exception(f"Phase 1 error for {file_info.get('path')}: {e}")
-                failed_count += 1
-
-        # ================================================================
-        # PHASE 1.5: Delete documents no longer on disk
-        # ================================================================
         all_root_folder_ids = set(folder_mapping.values())
         all_db_folders = (
             (
@@ -907,73 +1068,103 @@ async def index_local_folder(
                 await purge_document_blobs(session, document_ids=[doc.id])
                 await session.delete(doc)
 
-        await session.flush()
+        await session.commit()
 
         # ================================================================
-        # PHASE 2: Index via unified pipeline
+        # PHASE 2: Index each file end to end
         # ================================================================
-        if connector_docs:
-            from app.indexing_pipeline.document_hashing import (
-                compute_unique_identifier_hash,
+        # Every file is read -> chunked/embedded -> committed on its own, so
+        # it is searchable as soon as it is done, only one file's text is held
+        # in memory per process, and an interrupted run resumes where it
+        # stopped (finished files carry their mtime/raw hash and are skipped).
+        #
+        # With parallel indexing on and a file worker running, unchanged files
+        # are skipped here (cheap) and the rest go out as one Celery task per
+        # file, which the file worker runs several at a time.
+        use_parallel = (
+            _parallel_indexing_enabled() and await _files_queue_has_consumer()
+        )
+        if _parallel_indexing_enabled() and not use_parallel:
+            logger.warning(
+                "Parallel folder indexing is on but no worker serves %s; "
+                "indexing files one at a time instead.",
+                LOCAL_FOLDER_FILES_QUEUE,
             )
 
-            for cd in connector_docs:
-                rel_path = (cd.metadata or {}).get("file_path", "")
-                parent_dir = str(Path(rel_path).parent) if rel_path else ""
-                if parent_dir == ".":
-                    parent_dir = ""
-                cd.folder_id = folder_mapping.get(parent_dir, folder_mapping.get(""))
+        def _tally(outcome: str) -> None:
+            nonlocal indexed_count, skipped_count, failed_count
+            if outcome == "indexed":
+                indexed_count += 1
+            elif outcome == "skipped":
+                skipped_count += 1
+            else:
+                failed_count += 1
 
-            pipeline = IndexingPipelineService(session)
-            doc_map = {compute_unique_identifier_hash(cd): cd for cd in connector_docs}
-            documents = await pipeline.prepare_for_indexing(connector_docs)
-
-            for doc_pos, document in enumerate(documents, start=1):
-                connector_doc = doc_map.get(document.unique_identifier_hash)
-                if connector_doc is None:
-                    failed_count += 1
+        if use_parallel:
+            pending_files: list[dict] = []
+            for file_pos, file_info in enumerate(files, start=1):
+                try:
+                    if await _try_quick_skip(
+                        session,
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        folder_name=folder_name,
+                        file_path=file_info["path"],
+                        relative_path=file_info["relative_path"],
+                    ):
+                        _tally("skipped")
+                        continue
+                except Exception as e:
+                    logger.exception(f"Error checking {file_info.get('path')}: {e}")
+                    with contextlib.suppress(Exception):
+                        await session.rollback()
+                    _tally("failed")
                     continue
+                pending_files.append(file_info)
+                if file_pos % 50 == 0:
+                    await _report(f"Revisando archivos: {file_pos} de {total_files}")
 
+            if pending_files:
                 await _report(
-                    f"Indexando documento {doc_pos} de {len(documents)}: {connector_doc.title}"
+                    f"Enviando {len(pending_files)} archivos a indexar en paralelo"
                 )
-                result = await pipeline.index_unless_store_owns(document, connector_doc)
-
-                # A deferral (``None``) recorded the row for the store's indexer to
-                # chunk; still stamp mtime so the next sweep skips an unchanged file.
-                if result is None or DocumentStatus.is_state(
-                    result.status, DocumentStatus.READY
-                ):
-                    indexed_count += 1
-
-                    unique_id = connector_doc.unique_id
-                    mtime_info = file_meta_map.get(unique_id, {})
-
-                    doc_meta = dict(document.document_metadata or {})
-                    doc_meta["mtime"] = mtime_info.get("mtime")
-                    doc_meta["raw_file_hash"] = mtime_info.get("raw_file_hash")
-                    document.document_metadata = doc_meta
-
-                    if mtime_info.get("path"):
-                        await _store_original_file(
-                            session,
-                            document_id=document.id,
-                            workspace_id=workspace_id,
-                            user_id=user_id,
-                            file_path=mtime_info["path"],
-                            replace=True,
-                        )
-
-                    est = mtime_info.get("estimated_pages", 1)
-                    content_len = mtime_info.get("content_length", 0)
-                    final_pages = _compute_final_pages(
-                        etl_credit_service, est, content_len
+                p_indexed, p_skipped, p_failed = await _index_files_in_parallel(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    folder_name=folder_name,
+                    folder_mapping=folder_mapping,
+                    files=pending_files,
+                    report=_report,
+                )
+                indexed_count += p_indexed
+                skipped_count += p_skipped
+                failed_count += p_failed
+        else:
+            for file_pos, file_info in enumerate(files, start=1):
+                try:
+                    outcome = await index_scanned_file(
+                        session,
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        folder_name=folder_name,
+                        folder_mapping=folder_mapping,
+                        file_path=file_info["path"],
+                        relative_path=file_info["relative_path"],
+                        report=_report,
+                        progress_label=f"{file_pos} de {total_files} ",
                     )
-                    await etl_credit_service.charge_credits(user_id, final_pages)
-                else:
-                    failed_count += 1
+                except Exception as e:
+                    logger.exception(f"Error indexing {file_info.get('path')}: {e}")
+                    with contextlib.suppress(Exception):
+                        await session.rollback()
+                    outcome = "failed"
 
-                if on_heartbeat_callback and indexed_count % 5 == 0:
+                _tally(outcome)
+                if (
+                    outcome == "indexed"
+                    and on_heartbeat_callback
+                    and indexed_count % 5 == 0
+                ):
                     await on_heartbeat_callback(indexed_count)
 
         # Cleanup empty folders

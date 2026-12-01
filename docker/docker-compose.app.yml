@@ -92,9 +92,42 @@ services:
     environment:
       <<: *backend-env
       CELERY_QUEUES: surfsense,surfsense.connectors
+      # 2 slots: a folder sync waits in one while its files are indexed by
+      # celery_worker_archivos, and uploads/other tasks still run in the other.
       CELERY_MIN_WORKERS: "1"
-      CELERY_MAX_WORKERS: "1"
+      CELERY_MAX_WORKERS: "2"
       SERVICE_ROLE: worker
+      # Folder syncs hand each file to celery_worker_archivos (in parallel).
+      LOCAL_FOLDER_PARALLEL_INDEXING: "true"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Indexes the shared-folder files several at a time: (cores - 2) worth of
+  # CPU, with as many processes as fit in mem_limit (each loads Docling's
+  # models). See surfsense_backend/scripts/iniciar_worker_archivos.sh.
+  celery_worker_archivos:
+    build: *backend-build
+    # The script may arrive with CRLF line endings from a Windows checkout.
+    # `exec` keeps Celery as PID 1 so `docker stop` shuts it down gracefully.
+    command: ["bash", "-c", "sed 's/\\r$$//' /app/scripts/iniciar_worker_archivos.sh > /tmp/worker_archivos.sh && exec bash /tmp/worker_archivos.sh"]
+    volumes:
+      - ../surfsense_backend/app:/app/app
+      - ../surfsense_backend/.local_object_store:/app/.local_object_store
+      - ../surfsense_backend/scripts/iniciar_worker_archivos.sh:/app/scripts/iniciar_worker_archivos.sh:ro
+      - compartida:/mnt/compartida:ro
+    env_file:
+      - ../surfsense_backend/.env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      <<: *backend-env
+      NUCLEOS_LIBRES: ${NUCLEOS_LIBRES:-2}
+      ARCHIVOS_PROCESOS: ${ARCHIVOS_PROCESOS:-}
+    # Keeps an out-of-memory kill inside this container (the file's task is
+    # requeued) instead of taking down the database or the API.
+    mem_limit: ${ARCHIVOS_MEM_LIMIT:-5g}
     depends_on:
       backend:
         condition: service_healthy

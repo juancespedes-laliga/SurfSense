@@ -1324,3 +1324,224 @@ class TestIndexingProgressFlag:
         ).scalar_one()
         meta = root_folder.folder_metadata or {}
         assert "indexing_in_progress" not in meta
+
+
+# ====================================================================
+# Tier 8: Parallel full scan + resume (PS1-PS4)
+# ====================================================================
+
+_INDEXER = "app.tasks.connector_indexers.local_folder_indexer"
+
+
+@pytest.fixture
+def parallel_scan(monkeypatch, db_session):
+    """Turn on parallel full scans and run the "per-file tasks" inline.
+
+    The fake dispatcher indexes each file with ``index_scanned_file`` on the
+    test session (as the file worker would, with ``quick_checks=False``) and
+    records which files were sent, so tests can see what the scan skipped.
+    """
+    from app.tasks.connector_indexers import local_folder_indexer as mod
+
+    dispatched: list[str] = []
+
+    async def _fake_parallel(
+        *, workspace_id, user_id, folder_name, folder_mapping, files, report
+    ):
+        indexed = skipped = failed = 0
+        for f in files:
+            dispatched.append(f["relative_path"])
+            outcome = await mod.index_scanned_file(
+                db_session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                folder_name=folder_name,
+                folder_mapping=folder_mapping,
+                file_path=f["path"],
+                relative_path=f["relative_path"],
+                quick_checks=False,
+            )
+            if outcome == "indexed":
+                indexed += 1
+            elif outcome == "skipped":
+                skipped += 1
+            else:
+                failed += 1
+        return indexed, skipped, failed
+
+    async def _has_consumer():
+        return True
+
+    monkeypatch.setenv("LOCAL_FOLDER_PARALLEL_INDEXING", "true")
+    monkeypatch.setattr(f"{_INDEXER}._files_queue_has_consumer", _has_consumer)
+    monkeypatch.setattr(f"{_INDEXER}._index_files_in_parallel", _fake_parallel)
+    return dispatched
+
+
+async def _folder_docs(db_session: AsyncSession, workspace_id: int) -> list[Document]:
+    return (
+        (
+            await db_session.execute(
+                select(Document).where(
+                    Document.document_type == DocumentType.LOCAL_FOLDER_FILE,
+                    Document.workspace_id == workspace_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+class TestParallelFullScan:
+    @pytest.mark.usefixtures(*UNIFIED_FIXTURES)
+    async def test_ps1_new_files_dispatched_and_indexed(
+        self,
+        db_session: AsyncSession,
+        db_user: User,
+        db_workspace: Workspace,
+        tmp_path: Path,
+        parallel_scan: list[str],
+    ):
+        """PS1: Every new file goes to the per-file tasks and ends up READY."""
+        from app.tasks.connector_indexers.local_folder_indexer import index_local_folder
+
+        (tmp_path / "a.md").write_text("# A\n\nAlpha content.")
+        (tmp_path / "sub").mkdir()
+        (tmp_path / "sub" / "b.md").write_text("# B\n\nBravo content.")
+
+        count, _skipped, _root, err = await index_local_folder(
+            session=db_session,
+            workspace_id=db_workspace.id,
+            user_id=str(db_user.id),
+            folder_path=str(tmp_path),
+            folder_name="test-folder",
+        )
+
+        assert err is None
+        assert count == 2
+        assert sorted(parallel_scan) == sorted(["a.md", os.path.join("sub", "b.md")])
+        docs = await _folder_docs(db_session, db_workspace.id)
+        assert len(docs) == 2
+        assert all(
+            DocumentStatus.is_state(d.status, DocumentStatus.READY) for d in docs
+        )
+        assert all((d.document_metadata or {}).get("mtime") for d in docs)
+
+    @pytest.mark.usefixtures(*UNIFIED_FIXTURES)
+    async def test_ps2_unchanged_files_not_dispatched(
+        self,
+        db_session: AsyncSession,
+        db_user: User,
+        db_workspace: Workspace,
+        tmp_path: Path,
+        parallel_scan: list[str],
+    ):
+        """PS2: A re-scan skips unchanged files without sending them out."""
+        from app.tasks.connector_indexers.local_folder_indexer import index_local_folder
+
+        (tmp_path / "a.md").write_text("# A\n\nAlpha content.")
+        (tmp_path / "b.md").write_text("# B\n\nBravo content.")
+
+        _, _, root_folder_id, _ = await index_local_folder(
+            session=db_session,
+            workspace_id=db_workspace.id,
+            user_id=str(db_user.id),
+            folder_path=str(tmp_path),
+            folder_name="test-folder",
+        )
+        parallel_scan.clear()
+
+        b = tmp_path / "b.md"
+        b.write_text("# B\n\nBravo content, edited.")
+        os.utime(b, (b.stat().st_atime + 10, b.stat().st_mtime + 10))
+        count, skipped, _, err = await index_local_folder(
+            session=db_session,
+            workspace_id=db_workspace.id,
+            user_id=str(db_user.id),
+            folder_path=str(tmp_path),
+            folder_name="test-folder",
+            root_folder_id=root_folder_id,
+        )
+
+        assert err is None
+        assert parallel_scan == ["b.md"]
+        assert count == 1
+        assert skipped == 1
+
+    @pytest.mark.usefixtures(*UNIFIED_FIXTURES)
+    async def test_ps3_no_file_worker_falls_back_to_inline(
+        self,
+        monkeypatch,
+        db_session: AsyncSession,
+        db_user: User,
+        db_workspace: Workspace,
+        tmp_path: Path,
+        parallel_scan: list[str],
+    ):
+        """PS3: With no worker on the per-file queue the scan indexes inline."""
+        from app.tasks.connector_indexers.local_folder_indexer import index_local_folder
+
+        async def _no_consumer():
+            return False
+
+        monkeypatch.setattr(f"{_INDEXER}._files_queue_has_consumer", _no_consumer)
+        (tmp_path / "a.md").write_text("# A\n\nAlpha content.")
+
+        count, _, _, err = await index_local_folder(
+            session=db_session,
+            workspace_id=db_workspace.id,
+            user_id=str(db_user.id),
+            folder_path=str(tmp_path),
+            folder_name="test-folder",
+        )
+
+        assert err is None
+        assert count == 1
+        assert parallel_scan == []
+
+    @pytest.mark.usefixtures(*UNIFIED_FIXTURES)
+    async def test_ps4_interrupted_document_is_reindexed(
+        self,
+        db_session: AsyncSession,
+        db_user: User,
+        db_workspace: Workspace,
+        tmp_path: Path,
+    ):
+        """PS4: A row left pending by an interrupted run is indexed, not just
+        flipped to READY without chunks."""
+        from app.tasks.connector_indexers.local_folder_indexer import index_local_folder
+
+        (tmp_path / "a.md").write_text("# A\n\nAlpha content.")
+        _, _, root_folder_id, _ = await index_local_folder(
+            session=db_session,
+            workspace_id=db_workspace.id,
+            user_id=str(db_user.id),
+            folder_path=str(tmp_path),
+            folder_name="test-folder",
+        )
+
+        # Simulate a crash between prepare_for_indexing and chunking: the row
+        # exists with the content but no file stamps and a pending status.
+        doc = (await _folder_docs(db_session, db_workspace.id))[0]
+        meta = dict(doc.document_metadata or {})
+        meta.pop("mtime", None)
+        meta.pop("raw_file_hash", None)
+        doc.document_metadata = meta
+        doc.status = DocumentStatus.pending()
+        await db_session.commit()
+
+        count, _, _, err = await index_local_folder(
+            session=db_session,
+            workspace_id=db_workspace.id,
+            user_id=str(db_user.id),
+            folder_path=str(tmp_path),
+            folder_name="test-folder",
+            root_folder_id=root_folder_id,
+        )
+
+        assert err is None
+        assert count == 1
+        await db_session.refresh(doc)
+        assert DocumentStatus.is_state(doc.status, DocumentStatus.READY)
+        assert (doc.document_metadata or {}).get("mtime")

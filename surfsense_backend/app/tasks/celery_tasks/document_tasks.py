@@ -1382,6 +1382,65 @@ async def _index_local_folder_async(
                 _stop_heartbeat(notification_id)
 
 
+@celery_app.task(name="index_local_folder_file", bind=True)
+def index_local_folder_file_task(
+    self,
+    workspace_id: int,
+    user_id: str,
+    folder_name: str,
+    folder_mapping: dict[str, int],
+    file_path: str,
+    relative_path: str,
+):
+    """Index one file of a full folder scan (sent to the per-file queue).
+
+    The parent ``index_local_folder`` scan owns the notification, folder
+    mirroring and deletions; this only reads, chunks and commits the file, so
+    the file worker can run several of these at once. Returns the outcome:
+    ``"indexed"``, ``"skipped"`` or ``"failed"``.
+    """
+    return run_async_celery_task(
+        lambda: _index_local_folder_file_async(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            folder_name=folder_name,
+            folder_mapping=folder_mapping,
+            file_path=file_path,
+            relative_path=relative_path,
+        )
+    )
+
+
+async def _index_local_folder_file_async(
+    workspace_id: int,
+    user_id: str,
+    folder_name: str,
+    folder_mapping: dict[str, int],
+    file_path: str,
+    relative_path: str,
+) -> str:
+    from app.tasks.connector_indexers.local_folder_indexer import index_scanned_file
+
+    async with get_celery_session_maker()() as session:
+        try:
+            return await index_scanned_file(
+                session,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                folder_name=folder_name,
+                folder_mapping=folder_mapping,
+                file_path=file_path,
+                relative_path=relative_path,
+                # The parent scan already ran the cheap unchanged-file checks.
+                quick_checks=False,
+            )
+        except Exception:
+            logger.exception(f"Failed to index folder file {file_path}")
+            with contextlib.suppress(Exception):
+                await session.rollback()
+            return "failed"
+
+
 # ===== Upload-based folder indexing task =====
 
 
