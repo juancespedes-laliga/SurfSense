@@ -27,7 +27,6 @@ from app.tasks.document_processors import (
 
 logger = logging.getLogger(__name__)
 
-
 def _capture_doc_processing(
     status: str,
     *,

@@ -36,6 +36,48 @@ def _conn_value(conn: Connection | Mapping[str, Any], key: str) -> Any:
     return getattr(conn, key)
 
 
+_OLLAMA_PREFIXES = ("ollama/", "ollama_chat/")
+_registered_ollama_models: set[str] = set()
+
+
+def _register_ollama_model(model_string: str, model_id: str) -> None:
+    """Give LiteLLM a local catalog entry for an Ollama model.
+
+    For an Ollama model missing from ``litellm.model_cost``, LiteLLM POSTs
+    ``/api/show`` to the server several times per completion (bridge check
+    before the call, cost calculation after it). On a shared Ollama server that
+    lookup can take ~9s each, adding ~30s to every chat call. A zero-cost entry
+    makes LiteLLM answer from memory instead. Tools are still sent natively by
+    the ``ollama_chat`` transformation, and SurfSense's context budget comes
+    from the persisted ``max_input_tokens``, so no token limits are set here.
+    """
+    if model_string in _registered_ollama_models:
+        return
+    _registered_ollama_models.add(model_string)
+    try:
+        import litellm
+
+        provider = model_string.split("/", 1)[0]
+        aliases = dict.fromkeys(
+            (model_string, f"ollama/{model_id}", f"ollama_chat/{model_id}")
+        )
+        payload = {
+            alias: {
+                "input_cost_per_token": 0.0,
+                "output_cost_per_token": 0.0,
+                "litellm_provider": provider,
+                "mode": "chat",
+            }
+            for alias in aliases
+            if alias not in litellm.model_cost
+        }
+        if payload:
+            litellm.register_model(payload)
+    except Exception:
+        # Registration is only a speed-up; LiteLLM still works without it.
+        pass
+
+
 def to_litellm(
     conn: Connection | Mapping[str, Any],
     model_id: str,
@@ -57,6 +99,8 @@ def to_litellm(
 
     prefix = spec.litellm_prefix or str(provider)
     model_string = f"{prefix}/{model_id}" if prefix else model_id
+    if model_string.startswith(_OLLAMA_PREFIXES):
+        _register_ollama_model(model_string, model_id)
     if base_url:
         if provider == "anthropic":
             # LiteLLM's Anthropic handler appends ``/v1/messages`` to api_base,

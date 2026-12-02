@@ -29,3 +29,22 @@ def test_hybrid_keeps_last_table_row_when_text_ends_without_newline():
     result = chunk_text_hybrid(f"Intro.\n\n{table}")
 
     assert result == ["prose chunk", table]
+
+
+@pytest.mark.usefixtures("patched_chunker_instance")
+def test_hybrid_splits_oversized_table_between_rows_repeating_header(monkeypatch):
+    """A spreadsheet-sized table is cut into row groups that each keep the header."""
+    monkeypatch.setattr(
+        "app.indexing_pipeline.document_chunker.config.chunker_instance.chunk_size",
+        10,
+    )  # budget = 40 chars
+    header = "| a | b |\n|---|---|"
+    rows = [f"| {i} | {i} |" for i in range(10)]
+    table = "\n".join([header, *rows])
+
+    result = chunk_text_hybrid(table)
+
+    assert len(result) > 1
+    assert all(piece.startswith(header + "\n") for piece in result)
+    assert all(len(piece) <= 40 for piece in result)
+    assert [r for piece in result for r in piece.split("\n")[2:]] == rows

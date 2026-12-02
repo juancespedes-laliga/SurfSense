@@ -21,13 +21,67 @@ def chunk_text(text: str, use_code_chunker: bool = False) -> list[str]:
     return [c.text for c in chunker.chunk(text)]
 
 
+# Rough characters-per-token used to turn the chunker's token budget into a
+# character budget for table pieces.
+_CHARS_PER_TOKEN = 4
+_DEFAULT_CHUNK_TOKENS = 512
+_TABLE_SEPARATOR_RE = re.compile(r"^[ \t]*\|?[ \t:|-]*-[ \t:|-]*$")
+
+
+def _table_char_budget() -> int:
+    size = getattr(config.chunker_instance, "chunk_size", None)
+    if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+        size = _DEFAULT_CHUNK_TOKENS
+    return size * _CHARS_PER_TOKEN
+
+
+def _split_table(table: str, budget: int) -> list[str]:
+    """Split an oversized Markdown table into row groups that repeat its header.
+
+    Spreadsheets convert to one table per sheet, so keeping every table whole
+    produced chunks of millions of characters: the embedding only saw the first
+    few rows, and each search hit dragged the whole sheet into the chat prompt.
+    Each piece keeps the header (and separator) so its rows stay readable.
+    """
+    if len(table) <= budget:
+        return [table]
+    lines = table.split("\n")
+    header_len = 2 if len(lines) > 1 and _TABLE_SEPARATOR_RE.match(lines[1]) else 1
+    header = "\n".join(lines[:header_len])
+    pieces: list[str] = []
+    rows: list[str] = []
+    size = len(header)
+
+    def flush() -> None:
+        if rows:
+            pieces.append("\n".join([header, *rows]))
+            rows.clear()
+
+    for row in lines[header_len:]:
+        if len(header) + len(row) + 1 > budget:
+            # A single row too big for any piece: cut it like prose.
+            flush()
+            size = len(header)
+            pieces.extend(chunk_text(row))
+            continue
+        if size + len(row) + 1 > budget:
+            flush()
+            size = len(header)
+        rows.append(row)
+        size += len(row) + 1
+    flush()
+    return pieces or [table]
+
+
 def chunk_text_hybrid(text: str) -> list[str]:
     """Table-aware chunker that prevents Markdown tables from being split mid-row.
 
     Algorithm:
     1. Scan the document for Markdown table blocks.
     2. Each table block is emitted as a single, unmodified chunk so that its
-       header, separator row, and data rows always stay together.
+       header, separator row, and data rows always stay together -- unless it
+       exceeds the chunk budget, in which case it is split between rows and
+       every piece repeats the header (see ``_split_table``).
     3. The non-table prose segments between (and around) tables are passed through
        the normal ``chunk_text`` chunker and their sub-chunks are interleaved in
        document order.
@@ -39,6 +93,7 @@ def chunk_text_hybrid(text: str) -> list[str]:
     """
     chunks: list[str] = []
     cursor = 0
+    budget = _table_char_budget()
 
     for match in _TABLE_BLOCK_RE.finditer(text):
         # Prose before this table
@@ -46,10 +101,11 @@ def chunk_text_hybrid(text: str) -> list[str]:
         if prose:
             chunks.extend(chunk_text(prose))
 
-        # The table itself is kept as one indivisible chunk
+        # A table that fits the budget stays one chunk; a bigger one is split
+        # between rows, each piece repeating the header.
         table_block = match.group(0).strip()
         if table_block:
-            chunks.append(table_block)
+            chunks.extend(_split_table(table_block, budget))
 
         cursor = match.end()
 
