@@ -8,9 +8,13 @@ from typing import Any
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.agents.chat.multi_agent_chat.shared.citations import load_registry
+from app.agents.chat.multi_agent_chat.shared.citations.markers import (
+    to_frontend_payload,
+)
 from app.services.figures import strip_figures
 
-from .figures import figures_for_answer
+from .figures import figures_with_citations, tag_figure
 from .models import load_small_llm, load_vision_llm
 from .retrieve import latest_question
 from .routing import latest_images
@@ -89,25 +93,42 @@ def build_answer_node(llm: Any, workspace_id: int):
             HumanMessage(content=content),
         ]
         reply = await model.ainvoke(prompt)
-        reply = await _attach_figures(reply, state.get("retrieved_context"))
+        reply = await _attach_figures(
+            reply,
+            state.get("retrieved_context"),
+            state.get("figure_candidates"),
+            load_registry(state),
+        )
         return {"messages": [reply]}
 
     return answer
 
 
-async def _attach_figures(reply: Any, context: str | None) -> Any:
+async def _attach_figures(
+    reply: Any,
+    context: str | None,
+    candidates: list[str] | None = None,
+    registry: Any = None,
+) -> Any:
     """Append the figures of the excerpts the answer cites.
 
     Done here rather than asked of the model: a local model often mangles long
     image links. Streamed through a fake chat model so the text reaches the
     chat like the answer itself (the stream relays chat-model chunks only).
+    Each figure is tagged with its citation's marker payload so the chat can
+    show it under the paragraph that cites it.
     """
     text = reply.content if isinstance(reply.content, str) else None
     if not text or not context:
         return reply
-    figures = figures_for_answer(text, context)
-    if not figures:
+    pairs = figures_with_citations(text, context, candidates)
+    if not pairs:
         return reply
+    figures = []
+    for figure, n in pairs:
+        entry = registry.resolve(n) if registry is not None else None
+        payload = to_frontend_payload(entry) if entry else None
+        figures.append(tag_figure(figure, str(payload)) if payload else figure)
     extra = "\n\n" + "\n\n".join(figures)
     try:
         streamer = GenericFakeChatModel(messages=iter([AIMessage(content=extra)]))

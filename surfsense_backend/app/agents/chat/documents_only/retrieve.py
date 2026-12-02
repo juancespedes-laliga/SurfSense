@@ -8,6 +8,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 from langgraph.runtime import Runtime
+from sqlalchemy import select
 
 from app.agents.chat.multi_agent_chat.shared.citations import load_registry
 from app.agents.chat.multi_agent_chat.shared.retrieval import SearchScope, build_context
@@ -16,8 +17,10 @@ from app.agents.chat.multi_agent_chat.shared.retrieval.hybrid_search import (
 )
 from app.agents.chat.runtime.references import referenced_document_ids
 from app.agents.chat.shared.context import SurfSenseContextSchema
-from app.db import shielded_async_session
+from app.db import Chunk, Document, shielded_async_session
+from app.services.figures import FIGURE_MARKDOWN_RE, FIGURES_URL_PREFIX
 from app.services.reranker_service import RerankerService
+from app.utils.query_embedding import embed_query
 
 from .follow_section_refs import (
     documents_needing_follow_up,
@@ -133,12 +136,66 @@ def build_retrieve_node(workspace_id: int):
                 hits = await with_section_tails(
                     session, merge_document_hits(hits, follow_hits)
                 )
+            figure_candidates = await _figure_candidates(
+                session, workspace_id=workspace_id, query=query, pinned=pinned
+            )
         rendered = await asyncio.to_thread(
             build_context, query, hits, registry, reranker=reranker
         )
-        return {"retrieved_context": rendered, "citation_registry": registry}
+        return {
+            "retrieved_context": rendered,
+            "citation_registry": registry,
+            "figure_candidates": figure_candidates,
+        }
 
     return retrieve
+
+
+# Figure chunks nearest to the question; the answer keeps only those whose
+# caption matches what it cites, so a loose neighbour is harmless.
+_FIGURE_CANDIDATES = 8
+
+
+async def _figure_candidates(
+    session: Any, *, workspace_id: int, query: str, pinned: Any
+) -> list[str]:
+    """Figure links from the chunks closest to the question that hold a figure.
+
+    A figure usually sits in a chunk of its own (caption + image) that the
+    text search ranks low, even when the cited text is about it.
+    """
+    try:
+        query_embedding = await asyncio.to_thread(embed_query, query)
+        # Filter first, rank after: figure chunks are few, and letting the
+        # HNSW index rank first would keep only the few figure chunks among
+        # its ~40 nearest of the whole table. MATERIALIZED stops the planner
+        # from pushing the ORDER BY back into the index.
+        figure_chunks = (
+            select(Chunk.content, Chunk.embedding)
+            .join(Document, Document.id == Chunk.document_id)
+            .where(
+                Document.workspace_id == workspace_id,
+                Chunk.content.like(f"%{FIGURES_URL_PREFIX}%"),
+            )
+        )
+        if pinned:
+            figure_chunks = figure_chunks.where(Document.id.in_(list(pinned)))
+        cte = figure_chunks.cte("figure_chunks").prefix_with("MATERIALIZED")
+        stmt = (
+            select(cte.c.content)
+            .order_by(cte.c.embedding.op("<=>")(query_embedding))
+            .limit(_FIGURE_CANDIDATES)
+        )
+        rows = (await session.execute(stmt)).scalars().all()
+    except Exception:
+        # Figures are an extra; never break the search.
+        return []
+    figures: list[str] = []
+    for content in rows:
+        for figure in FIGURE_MARKDOWN_RE.findall(content):
+            if figure not in figures:
+                figures.append(figure)
+    return figures
 
 
 __all__ = ["build_retrieve_node", "latest_question"]

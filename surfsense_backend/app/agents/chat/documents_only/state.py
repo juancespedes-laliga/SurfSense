@@ -24,6 +24,9 @@ class DocumentsOnlyState(TypedDict):
         Annotated[CitationRegistry, _citation_registry_merge_reducer]
     ]
     retrieved_context: NotRequired[str | None]
+    # Figure links near the question, offered to the answer when their caption
+    # matches what it cites (see documents_only.figures).
+    figure_candidates: NotRequired[list[str] | None]
     # Sent by the chat input builder; accepted so the input is not rejected.
     workspace_id: NotRequired[Any]
     request_id: NotRequired[Any]

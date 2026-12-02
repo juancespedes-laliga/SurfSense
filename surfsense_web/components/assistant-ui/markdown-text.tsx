@@ -32,7 +32,8 @@ import {
 	TableRow,
 } from "@/components/ui/table";
 import { useElectronAPI } from "@/hooks/use-platform";
-import { resolveFigureSrc } from "@/lib/figures";
+import { FigureImage } from "@/components/figures/figure-image";
+import { placeFiguresNearCitations, resolveFigureSrc } from "@/lib/figures";
 import { documentsApiService } from "@/lib/apis/documents-api.service";
 import { getVirtualPathDisplay } from "@/lib/chat/virtual-path-display";
 import { type CitationUrlMap, preprocessCitationMarkdown } from "@/lib/citations/citation-parser";
@@ -68,6 +69,10 @@ function useCitationUrlMap(): CitationUrlMap {
  * - Normalises LaTeX delimiters to dollar-sign syntax for remark-math
  */
 function preprocessMarkdown(content: string, urlMapRef: CitationUrlMapRef): string {
+	// Figures arrive at the end of the answer; move each one under the
+	// paragraph that cites its excerpt.
+	content = placeFiguresNearCitations(content);
+
 	// Replace URL-based citations with safe placeholders BEFORE markdown parsing.
 	// GFM autolinks would otherwise convert the https://... inside [citation:URL]
 	// into an <a> element, splitting the text and preventing our citation regex
@@ -260,10 +265,11 @@ function FilePathLink({ path, className }: { path: string; className?: string })
 function MarkdownImage({ src: rawSrc, alt }: { src?: string; alt?: string }) {
 	if (!rawSrc) return null;
 
-	// Figures from the user's documents live on the backend; show them without
-	// a domain line, since they are not web images.
+	// Figures from the user's documents live on the backend: thumbnail with
+	// caption and a zoomable full-screen viewer.
 	const { src, isFigure } = resolveFigureSrc(rawSrc);
-	const domain = isFigure ? "" : (tryGetHostname(src) ?? "");
+	if (isFigure) return <FigureImage src={src} alt={alt} />;
+	const domain = tryGetHostname(src) ?? "";
 
 	return (
 		<div className="my-4 w-fit max-w-lg overflow-hidden rounded-2xl border bg-muted/30 select-none">

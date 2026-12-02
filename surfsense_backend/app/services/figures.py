@@ -25,8 +25,11 @@ logger = logging.getLogger(__name__)
 FIGURES_URL_PREFIX = "/api/v1/figuras/"
 FIGURE_NAME_RE = re.compile(r"^[0-9a-f]{64}\.png$")
 # A Markdown image that points at a saved figure.
+# (An optional title, e.g. ``"cita:123"`` added by the chat, is accepted.)
 FIGURE_MARKDOWN_RE = re.compile(
-    r"!\[[^\]\n]*\]\(" + re.escape(FIGURES_URL_PREFIX) + r"[0-9a-f]{64}\.png\)"
+    r"!\[[^\]\n]*\]\("
+    + re.escape(FIGURES_URL_PREFIX)
+    + r'[0-9a-f]{64}\.png(?: "[^"\n]*")?\)'
 )
 
 _PLACEHOLDER = "<!-- image -->"
