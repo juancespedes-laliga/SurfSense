@@ -6,6 +6,7 @@ import Image from "next/image";
 import { useMemo } from "react";
 import { processChildrenWithCitations } from "@/components/citations/citation-renderer";
 import { type CitationUrlMap, preprocessCitationMarkdown } from "@/lib/citations/citation-parser";
+import { resolveFigureSrc } from "@/lib/figures";
 import { cn } from "@/lib/utils";
 
 const code = createCodePlugin({
@@ -149,8 +150,21 @@ export function MarkdownViewer({
 			</blockquote>
 		),
 		hr: ({ ...props }) => <hr className="my-4 border-muted" {...props} />,
-		img: ({ src, alt, width: _w, height: _h, ...props }) => {
-			if (typeof src !== "string") return null;
+		img: ({ src: rawSrc, alt, width: _w, height: _h, ...props }) => {
+			if (typeof rawSrc !== "string") return null;
+			const { src, isFigure } = resolveFigureSrc(rawSrc);
+			if (isFigure) {
+				// Figure from the user's documents, served by the backend.
+				return (
+					// biome-ignore lint/performance/noImgElement: backend-served figure, not optimizable by next/image
+					<img
+						className="max-w-full h-auto my-4 rounded border border-border bg-white"
+						alt={alt || "Figura"}
+						src={src}
+						loading="lazy"
+					/>
+				);
+			}
 
 			const width = typeof _w === "number" ? _w : Number(_w) || 800;
 			const height = typeof _h === "number" ? _h : Number(_h) || 600;

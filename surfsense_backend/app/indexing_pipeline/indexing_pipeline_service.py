@@ -612,9 +612,12 @@ class IndexingPipelineService:
                     for reused in plan.reused
                 ],
             )
-        if plan.to_delete:
+        # Batched: asyncpg caps a query at 32767 parameters, and a re-chunked
+        # spreadsheet can drop tens of thousands of rows at once.
+        to_delete = list(plan.to_delete)
+        for start in range(0, len(to_delete), 10_000):
             await self.session.execute(
-                delete(Chunk).where(Chunk.id.in_(plan.to_delete))
+                delete(Chunk).where(Chunk.id.in_(to_delete[start : start + 10_000]))
             )
         self.session.add_all(
             Chunk(

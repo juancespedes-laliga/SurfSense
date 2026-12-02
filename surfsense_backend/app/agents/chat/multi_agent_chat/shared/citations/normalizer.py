@@ -28,6 +28,14 @@ _CODE_REGION = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
 # harmlessly. Adjacent citations `[1][2]` are each rewritten.
 _ORDINAL = re.compile(r"\[\s*(\d+)\s*\]")
 
+# Smaller local models group citations despite the prompt: `[7, 8]`,
+# `[13; 20]`, `[32-39]`. A bracket holding only numbers, separators and ranges
+# is expanded into one marker per ordinal; anything else (words, links) is left.
+_GROUP = re.compile(r"\[\s*\d+(?:\s*(?:[,;]|[-–])\s*\d+)+\s*\]")
+_RANGE = re.compile(r"(\d+)\s*[-–]\s*(\d+)")
+# A range wider than this is not a real list of excerpts; keep its two ends.
+_MAX_RANGE = 10
+
 
 def normalize_citations(text: str, registry: CitationRegistry) -> str:
     """Replace each ``[n]`` with its resolved marker; drop the unresolved."""
@@ -35,16 +43,47 @@ def normalize_citations(text: str, registry: CitationRegistry) -> str:
         return text
 
     rewrite = _ordinal_rewriter(registry)
-    return _outside_code(text, lambda span: _ORDINAL.sub(rewrite, span))
+    rewrite_group = _group_rewriter(registry)
+    return _outside_code(
+        text,
+        lambda span: _ORDINAL.sub(rewrite, _GROUP.sub(rewrite_group, span)),
+    )
+
+
+def _marker(registry: CitationRegistry, n: int) -> str:
+    entry = registry.resolve(n)
+    payload = to_frontend_payload(entry) if entry else None
+    return f"[citation:{payload}]" if payload is not None else ""
 
 
 def _ordinal_rewriter(registry: CitationRegistry) -> Callable[[re.Match[str]], str]:
     """Build the substitution that turns one ordinal into a marker (or drops it)."""
 
     def rewrite(match: re.Match[str]) -> str:
-        entry = registry.resolve(int(match.group(1)))
-        payload = to_frontend_payload(entry) if entry else None
-        return f"[citation:{payload}]" if payload is not None else ""
+        return _marker(registry, int(match.group(1)))
+
+    return rewrite
+
+
+def _group_ordinals(group: str) -> list[int]:
+    numbers: list[int] = []
+    for part in re.split(r"[,;]", group.strip("[] ")):
+        if span := _RANGE.fullmatch(part.strip()):
+            low, high = int(span.group(1)), int(span.group(2))
+            if low <= high and high - low < _MAX_RANGE:
+                numbers.extend(range(low, high + 1))
+            else:
+                numbers.extend((low, high))
+        elif part.strip().isdigit():
+            numbers.append(int(part.strip()))
+    return list(dict.fromkeys(numbers))
+
+
+def _group_rewriter(registry: CitationRegistry) -> Callable[[re.Match[str]], str]:
+    """``[7, 8]`` / ``[32-39]`` -> one marker per resolvable ordinal."""
+
+    def rewrite(match: re.Match[str]) -> str:
+        return "".join(_marker(registry, n) for n in _group_ordinals(match.group(0)))
 
     return rewrite
 

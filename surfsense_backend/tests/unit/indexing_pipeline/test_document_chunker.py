@@ -48,3 +48,39 @@ def test_hybrid_splits_oversized_table_between_rows_repeating_header(monkeypatch
     assert all(piece.startswith(header + "\n") for piece in result)
     assert all(len(piece) <= 40 for piece in result)
     assert [r for piece in result for r in piece.split("\n")[2:]] == rows
+
+
+@pytest.mark.usefixtures("patched_chunker_instance")
+def test_hybrid_never_cuts_spreadsheet_rows_under_a_wide_header(monkeypatch):
+    """A sheet whose header alone is over budget still yields whole table rows.
+
+    Docling pads cells and repeats merged cells across columns; before, every
+    row was then cut like prose and citations showed pipe fragments.
+    """
+    monkeypatch.setattr(
+        "app.indexing_pipeline.document_chunker.config.chunker_instance.chunk_size",
+        10,
+    )  # budget = 40 chars
+    title = "ENCUESTA CLIMA SEGURIDAD DEL PACIENTE"
+    pad = " " * 30
+    table = "\n".join(
+        [
+            f"| {title}{pad} | {title}{pad} | {pad} |",
+            "|" + "-" * 70 + "|" + "-" * 70 + "|" + "-" * 32 + "|",
+            f"| Antigüedad{pad} | De 1 a 5 años{pad} | {pad} |",
+            f"| {pad} | {pad} | {pad} |",
+            f"| Cargo{pad} | Enfermera{pad} | {pad} |",
+        ]
+    )
+
+    result = chunk_text_hybrid(table)
+
+    # Padding collapsed, empty column and empty row dropped; the over-wide
+    # header becomes the first row under an empty repeated header.
+    assert all(piece.startswith("|  |  |\n|---|---|\n") for piece in result)
+    rows = [line for piece in result for line in piece.split("\n")[2:]]
+    assert rows == [
+        f"| {title} | {title} |",
+        "| Antigüedad | De 1 a 5 años |",
+        "| Cargo | Enfermera |",
+    ]

@@ -43,13 +43,26 @@ def latest_question(messages: list[Any]) -> str:
     return questions[0] if questions else ""
 
 
+# A question this short is likely a follow-up ("¿y en pediatría?") that leans
+# on the previous one for its subject. Longer ones name their own subject, and
+# adding the previous question would pull the search back to the old topic.
+_FOLLOW_UP_MAX_WORDS = 5
+_WORDS = re.compile(r"\w+")
+
+
 def _search_query(messages: list[Any]) -> str:
-    """Latest question plus the one before it.
+    """Latest question, plus the one before it when the latest is a short follow-up.
 
     A follow-up like "where was it founded?" names no subject; the previous
-    question supplies it, and the extra terms cost a single-pass search little.
+    question supplies it. A full new question is searched on its own, so the
+    excerpts match what was asked now instead of the earlier topic.
     """
-    return " ".join(reversed(_questions(messages, limit=2)))
+    questions = _questions(messages, limit=2)
+    if not questions:
+        return ""
+    if len(_WORDS.findall(questions[0])) > _FOLLOW_UP_MAX_WORDS:
+        return questions[0]
+    return " ".join(reversed(questions))
 
 
 def _questions(messages: list[Any], *, limit: int) -> list[str]:

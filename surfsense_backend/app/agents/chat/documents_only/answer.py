@@ -5,8 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from app.services.figures import strip_figures
+
+from .figures import figures_for_answer
 from .models import load_small_llm, load_vision_llm
 from .retrieve import latest_question
 from .routing import latest_images
@@ -52,7 +56,8 @@ def _history(messages: list[Any]) -> list[Any]:
         if isinstance(message, HumanMessage):
             text = latest_question([message])
         elif isinstance(message, AIMessage) and not message.tool_calls:
-            text = _plain_text(message.content)
+            # Attached figure links are for the user, not the model.
+            text = strip_figures(_plain_text(message.content)).strip()
         else:
             continue
         if text:
@@ -65,7 +70,9 @@ def build_answer_node(llm: Any, workspace_id: int):
         messages = state.get("messages", [])
         context = state.get("retrieved_context") or _NO_CONTEXT
         question = latest_question(messages)
-        text = f"{context}\n\n{question}"
+        # Labelled so the model answers this turn's question, not the earlier
+        # ones it sees in the history above.
+        text = f"{context}\n\n<question>\n{question}\n</question>"
 
         images = latest_images(messages)
         vision_llm = await load_vision_llm(workspace_id) if images else None
@@ -82,9 +89,33 @@ def build_answer_node(llm: Any, workspace_id: int):
             HumanMessage(content=content),
         ]
         reply = await model.ainvoke(prompt)
+        reply = await _attach_figures(reply, state.get("retrieved_context"))
         return {"messages": [reply]}
 
     return answer
+
+
+async def _attach_figures(reply: Any, context: str | None) -> Any:
+    """Append the figures of the excerpts the answer cites.
+
+    Done here rather than asked of the model: a local model often mangles long
+    image links. Streamed through a fake chat model so the text reaches the
+    chat like the answer itself (the stream relays chat-model chunks only).
+    """
+    text = reply.content if isinstance(reply.content, str) else None
+    if not text or not context:
+        return reply
+    figures = figures_for_answer(text, context)
+    if not figures:
+        return reply
+    extra = "\n\n" + "\n\n".join(figures)
+    try:
+        streamer = GenericFakeChatModel(messages=iter([AIMessage(content=extra)]))
+        await streamer.ainvoke([HumanMessage(content="figures")])
+    except Exception:
+        return reply
+    reply.content = text + extra
+    return reply
 
 
 def build_small_talk_node(llm: Any, workspace_id: int):

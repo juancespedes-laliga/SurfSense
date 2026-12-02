@@ -32,6 +32,7 @@ import {
 	TableRow,
 } from "@/components/ui/table";
 import { useElectronAPI } from "@/hooks/use-platform";
+import { resolveFigureSrc } from "@/lib/figures";
 import { documentsApiService } from "@/lib/apis/documents-api.service";
 import { getVirtualPathDisplay } from "@/lib/chat/virtual-path-display";
 import { type CitationUrlMap, preprocessCitationMarkdown } from "@/lib/citations/citation-parser";
@@ -256,10 +257,13 @@ function FilePathLink({ path, className }: { path: string; className?: string })
 	);
 }
 
-function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
-	if (!src) return null;
+function MarkdownImage({ src: rawSrc, alt }: { src?: string; alt?: string }) {
+	if (!rawSrc) return null;
 
-	const domain = tryGetHostname(src) ?? "";
+	// Figures from the user's documents live on the backend; show them without
+	// a domain line, since they are not web images.
+	const { src, isFigure } = resolveFigureSrc(rawSrc);
+	const domain = isFigure ? "" : (tryGetHostname(src) ?? "");
 
 	return (
 		<div className="my-4 w-fit max-w-lg overflow-hidden rounded-2xl border bg-muted/30 select-none">

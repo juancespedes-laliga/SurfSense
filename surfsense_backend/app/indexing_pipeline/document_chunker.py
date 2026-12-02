@@ -35,42 +35,95 @@ def _table_char_budget() -> int:
     return size * _CHARS_PER_TOKEN
 
 
+_CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _table_cells(line: str) -> list[str]:
+    """Cells of one Markdown table line, with their padding collapsed."""
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|") and not s.endswith("\\|"):
+        s = s[:-1]
+    return [_WHITESPACE_RE.sub(" ", c).strip() for c in _CELL_SPLIT_RE.split(s)]
+
+
+def _table_row(cells: list[str]) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _compact_table(lines: list[str]) -> tuple[list[str] | None, list[list[str]]]:
+    """Shrink a converted spreadsheet table without losing its text.
+
+    Docling pads every cell to the column width and repeats a merged cell's
+    text in each column it spans, so one sheet row can run to thousands of
+    characters of spaces and copies. Collapse the padding, drop columns that are
+    empty everywhere or exact copies of their left neighbour, and drop empty
+    rows. Returns (header cells or None when there is no header row, rows).
+    """
+    has_header = len(lines) > 1 and bool(_TABLE_SEPARATOR_RE.match(lines[1]))
+    header = _table_cells(lines[0]) if has_header else None
+    body = [_table_cells(line) for line in lines[(2 if has_header else 0) :]]
+    grid = ([header] if header is not None else []) + body
+    width = max((len(r) for r in grid), default=0)
+    grid = [r + [""] * (width - len(r)) for r in grid]
+    keep = [
+        j
+        for j in range(width)
+        if any(r[j] for r in grid) and (j == 0 or any(r[j] != r[j - 1] for r in grid))
+    ]
+    grid = [[r[j] for j in keep] for r in grid]
+    if header is not None:
+        header, body = grid[0], grid[1:]
+    else:
+        body = grid
+    return header, [r for r in body if any(r)]
+
+
 def _split_table(table: str, budget: int) -> list[str]:
     """Split an oversized Markdown table into row groups that repeat its header.
 
     Spreadsheets convert to one table per sheet, so keeping every table whole
     produced chunks of millions of characters: the embedding only saw the first
     few rows, and each search hit dragged the whole sheet into the chat prompt.
-    Each piece keeps the header (and separator) so its rows stay readable.
+    Each piece keeps the header (and separator) so its rows still render as a
+    table in the citation panel. Rows are never cut: a row bigger than the
+    budget becomes a piece of its own.
     """
     if len(table) <= budget:
         return [table]
-    lines = table.split("\n")
-    header_len = 2 if len(lines) > 1 and _TABLE_SEPARATOR_RE.match(lines[1]) else 1
-    header = "\n".join(lines[:header_len])
+    header_cells, rows = _compact_table(table.split("\n"))
+    if not rows and not header_cells:
+        return []
+    ncols = len(header_cells if header_cells is not None else rows[0])
+    if ncols == 0:
+        return []
+    if header_cells is not None and len(_table_row(header_cells)) <= budget // 2:
+        header_row = _table_row(header_cells)
+    else:
+        # No header, or one so wide it would crowd the rows out of every
+        # piece's embedding: keep its text as the first row and repeat an
+        # empty header instead, which still makes each piece a valid table.
+        if header_cells is not None and any(header_cells):
+            rows.insert(0, header_cells)
+        header_row = _table_row([""] * ncols)
+    header = header_row + "\n" + "|" + "---|" * ncols
+
     pieces: list[str] = []
-    rows: list[str] = []
+    group: list[str] = []
     size = len(header)
-
-    def flush() -> None:
-        if rows:
-            pieces.append("\n".join([header, *rows]))
-            rows.clear()
-
-    for row in lines[header_len:]:
-        if len(header) + len(row) + 1 > budget:
-            # A single row too big for any piece: cut it like prose.
-            flush()
+    for cells in rows:
+        row = _table_row(cells)
+        if group and size + len(row) + 1 > budget:
+            pieces.append("\n".join([header, *group]))
+            group = []
             size = len(header)
-            pieces.extend(chunk_text(row))
-            continue
-        if size + len(row) + 1 > budget:
-            flush()
-            size = len(header)
-        rows.append(row)
+        group.append(row)
         size += len(row) + 1
-    flush()
-    return pieces or [table]
+    if group:
+        pieces.append("\n".join([header, *group]))
+    return pieces
 
 
 def chunk_text_hybrid(text: str) -> list[str]:

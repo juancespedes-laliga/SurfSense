@@ -38,6 +38,21 @@ def test_search_query_adds_previous_question_for_follow_ups():
     assert _search_query(messages) == "¿Quién fundó Café El Mirador? ¿En qué parte?"
 
 
+def test_search_query_keeps_a_full_new_question_on_its_own():
+    """A new topic must not be searched together with the previous question."""
+    messages = [
+        HumanMessage(content="¿Cuáles son los cinco momentos de higiene de manos?"),
+        AIMessage(content="1. Antes del contacto con el paciente [1]."),
+        HumanMessage(
+            content="puedo tocarme la piel por ejemplo el cuello mio en una cirugia?"
+        ),
+    ]
+    assert (
+        _search_query(messages)
+        == "puedo tocarme la piel por ejemplo el cuello mio en una cirugia?"
+    )
+
+
 def test_history_keeps_only_prior_text_turns():
     messages = [
         HumanMessage(content="`/documents/a.pdf` hola"),

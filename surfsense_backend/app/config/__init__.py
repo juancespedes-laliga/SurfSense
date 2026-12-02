@@ -1188,7 +1188,8 @@ class Config:
     )
     # Bump to invalidate every cached entry after a parser/behaviour change.
     # 2: Docling attaches OCR'd text of images in Office files.
-    ETL_CACHE_PARSER_VERSION = int(os.getenv("ETL_CACHE_PARSER_VERSION", "2"))
+    # 3: Docling saves pictures as figures linked from the markdown.
+    ETL_CACHE_PARSER_VERSION = int(os.getenv("ETL_CACHE_PARSER_VERSION", "3"))
     ETL_CACHE_TTL_DAYS = int(os.getenv("ETL_CACHE_TTL_DAYS", "90"))
     ETL_CACHE_MAX_TOTAL_MB = int(os.getenv("ETL_CACHE_MAX_TOTAL_MB", "5120"))
     ETL_CACHE_EVICTION_BATCH = int(os.getenv("ETL_CACHE_EVICTION_BATCH", "500"))
@@ -1204,7 +1205,7 @@ class Config:
     )
     # Bump to invalidate every cached embedding set after a chunker change.
     EMBEDDING_CACHE_CHUNKER_VERSION = int(
-        os.getenv("EMBEDDING_CACHE_CHUNKER_VERSION", "1")
+        os.getenv("EMBEDDING_CACHE_CHUNKER_VERSION", "2")
     )
     EMBEDDING_CACHE_TTL_DAYS = int(os.getenv("EMBEDDING_CACHE_TTL_DAYS", "90"))
     EMBEDDING_CACHE_MAX_TOTAL_MB = int(

@@ -93,6 +93,10 @@ class DoclingService:
             else:
                 logger.warning("OCR attribute not available in this Docling version")
 
+            # PDF figures are NOT rendered here: generate_picture_images would
+            # render every page at high resolution. app.services.figures
+            # renders afterwards only the pages that hold a picture.
+
             # Enable table structure if available
             if hasattr(pipeline_options, "do_table_structure"):
                 pipeline_options.do_table_structure = True
@@ -178,6 +182,19 @@ class DoclingService:
                     logger.info("Used string conversion")
 
                 if content:
+                    from app.services.figures import figures_enabled, insert_figures
+
+                    if figures_enabled():
+                        try:
+                            content = insert_figures(
+                                result.document,
+                                content,
+                                filename or file_path,
+                                source_path=str(file_path),
+                            )
+                        except Exception as e:
+                            # Figures are an extra; never fail the parse.
+                            logger.warning(f"Figures skipped for {filename}: {e}")
                     logger.info(
                         f"Docling SUCCESS - {filename}: {len(content)} chars (local models)"
                     )

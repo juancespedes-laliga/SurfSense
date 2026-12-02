@@ -111,3 +111,20 @@ def test_ordinals_inside_fenced_code_are_untouched() -> None:
 
 def test_empty_text_is_returned_unchanged() -> None:
     assert normalize_citations("", _registry_with_chunks(42)) == ""
+
+
+def test_grouped_ordinals_are_each_rewritten() -> None:
+    # Small local models write `[1, 2]` despite the prompt.
+    registry = _registry_with_chunks(42, 7)
+
+    assert normalize_citations("Both agree [1, 2].", registry) == (
+        "Both agree [citation:42][citation:7]."
+    )
+
+
+def test_ordinal_range_is_expanded() -> None:
+    registry = _registry_with_chunks(42, 7, 9)
+
+    assert normalize_citations("See [1-3].", registry) == (
+        "See [citation:42][citation:7][citation:9]."
+    )
