@@ -1111,6 +1111,15 @@ class Config:
         **embedding_kwargs,
     )
     is_local_embedding_model = "://" not in (EMBEDDING_MODEL or "")
+    # E5 models are trained with "query: " / "passage: " prefixes and search
+    # noticeably worse without them. Other models get none unless set here.
+    _is_e5 = "e5" in (EMBEDDING_MODEL or "").lower()
+    EMBEDDING_QUERY_PREFIX = os.getenv(
+        "EMBEDDING_QUERY_PREFIX", "query: " if _is_e5 else ""
+    )
+    EMBEDDING_PASSAGE_PREFIX = os.getenv(
+        "EMBEDDING_PASSAGE_PREFIX", "passage: " if _is_e5 else ""
+    )
     chunker_instance = RecursiveChunker(
         chunk_size=getattr(embedding_model_instance, "max_seq_length", 512)
     )

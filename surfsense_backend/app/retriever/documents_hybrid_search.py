@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 
 from app.observability.domains import kb
+from app.utils.query_embedding import embed_query
 from app.utils.perf import get_perf_logger
 
 _MAX_FETCH_CHUNKS_PER_DOC = 20
@@ -88,8 +89,7 @@ class DocumentHybridSearchRetriever:
         t0 = time.perf_counter()
 
         # Get embedding for the query
-        embedding_model = config.embedding_model_instance
-        query_embedding = await asyncio.to_thread(embedding_model.embed, query_text)
+        query_embedding = await asyncio.to_thread(embed_query, query_text)
 
         # Build the query filtered by workspace
         query = (
@@ -222,8 +222,7 @@ class DocumentHybridSearchRetriever:
         t0 = time.perf_counter()
 
         if query_embedding is None:
-            embedding_model = config.embedding_model_instance
-            query_embedding = await asyncio.to_thread(embedding_model.embed, query_text)
+            query_embedding = await asyncio.to_thread(embed_query, query_text)
 
         # RRF constants
         k = 60

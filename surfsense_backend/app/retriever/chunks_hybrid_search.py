@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 
 from app.observability.domains import kb
+from app.utils.query_embedding import embed_query
 from app.utils.perf import get_perf_logger
 
 _MAX_FETCH_CHUNKS_PER_DOC = 20
@@ -113,9 +114,8 @@ class ChucksHybridSearchRetriever:
         t0 = time.perf_counter()
 
         # Get embedding for the query
-        embedding_model = config.embedding_model_instance
         t_embed = time.perf_counter()
-        query_embedding = await asyncio.to_thread(embedding_model.embed, query_text)
+        query_embedding = await asyncio.to_thread(embed_query, query_text)
         perf.debug(
             "[chunk_search] vector_search embedding in %.3fs",
             time.perf_counter() - t_embed,
@@ -261,9 +261,8 @@ class ChucksHybridSearchRetriever:
         t0 = time.perf_counter()
 
         if query_embedding is None:
-            embedding_model = config.embedding_model_instance
             t_embed = time.perf_counter()
-            query_embedding = await asyncio.to_thread(embedding_model.embed, query_text)
+            query_embedding = await asyncio.to_thread(embed_query, query_text)
             perf.debug(
                 "[chunk_search] hybrid_search embedding in %.3fs",
                 time.perf_counter() - t_embed,

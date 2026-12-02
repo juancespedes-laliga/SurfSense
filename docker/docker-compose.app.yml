@@ -15,7 +15,7 @@
 x-backend-build: &backend-build
   context: ../surfsense_backend
   args:
-    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-small}
 
 # Host-run values in surfsense_backend/.env point at localhost; inside the
 # compose network the services are reached by name instead.

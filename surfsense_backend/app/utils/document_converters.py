@@ -67,7 +67,7 @@ def embed_text(text: str) -> np.ndarray:
         try:
             with _embedding_lock:
                 return config.embedding_model_instance.embed(
-                    truncate_for_embedding(text)
+                    config.EMBEDDING_PASSAGE_PREFIX + truncate_for_embedding(text)
                 )
         finally:
             embedding.record_embedding_duration(
@@ -92,7 +92,10 @@ def embed_texts(texts: list[str]) -> list[np.ndarray]:
     with embedding.embedding_span(count=len(texts), model=config.EMBEDDING_MODEL):
         try:
             with _embedding_lock:
-                truncated = [truncate_for_embedding(t) for t in texts]
+                truncated = [
+                    config.EMBEDDING_PASSAGE_PREFIX + truncate_for_embedding(t)
+                    for t in texts
+                ]
                 if config.is_local_embedding_model:
                     return [
                         config.embedding_model_instance.embed(t) for t in truncated

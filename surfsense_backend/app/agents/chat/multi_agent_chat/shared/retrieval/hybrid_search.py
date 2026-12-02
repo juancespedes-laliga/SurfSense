@@ -18,6 +18,7 @@ from sqlalchemy.orm import joinedload
 from app.config import config
 from app.db import Chunk, Document, DocumentType
 from app.observability.domains import kb
+from app.utils.query_embedding import embed_query
 from app.utils.perf import get_perf_logger
 
 from .models import ChunkHit, DocumentHit, SearchScope
@@ -88,7 +89,7 @@ async def _search(
 
     if query_embedding is None:
         query_embedding = await asyncio.to_thread(
-            config.embedding_model_instance.embed, query
+            embed_query, query
         )
 
     conditions = _base_conditions(workspace_id, scope, document_types)

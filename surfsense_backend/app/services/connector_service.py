@@ -19,6 +19,7 @@ from app.db import (
 )
 from app.retriever.chunks_hybrid_search import ChucksHybridSearchRetriever
 from app.retriever.documents_hybrid_search import DocumentHybridSearchRetriever
+from app.utils.query_embedding import embed_query
 from app.utils.perf import get_perf_logger
 
 
@@ -185,7 +186,7 @@ class ConnectorService:
         if query_embedding is None:
             t_embed = time.perf_counter()
             query_embedding = await asyncio.to_thread(
-                config.embedding_model_instance.embed, query_text
+                embed_query, query_text
             )
             perf.info(
                 "[connector_svc] _combined_rrf embedding in %.3fs type=%s",
