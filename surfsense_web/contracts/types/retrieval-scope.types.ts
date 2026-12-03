@@ -1,4 +1,6 @@
-export const RETRIEVAL_SCOPES = ["documents", "web", "all"] as const;
+// "explain": documents plus a general explanation marked as not coming from
+// them (documents-only chat); retrieves like "documents" everywhere else.
+export const RETRIEVAL_SCOPES = ["documents", "web", "all", "explain"] as const;
 
 export type RetrievalScope = (typeof RETRIEVAL_SCOPES)[number];
 

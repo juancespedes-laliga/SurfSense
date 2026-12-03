@@ -31,11 +31,13 @@ def route_turn(state: DocumentsOnlyState) -> str:
 
 
 def build_documents_only_agent(
-    *, llm: Any, workspace_id: int, checkpointer: Any
+    *, llm: Any, workspace_id: int, checkpointer: Any, explain: bool = False
 ) -> Any:
+    """``explain``: the user chose "Explicar" in the chat; answers add a marked
+    general explanation after the documents' content."""
     graph = StateGraph(DocumentsOnlyState, context_schema=SurfSenseContextSchema)
     graph.add_node("retrieve", build_retrieve_node(workspace_id))
-    graph.add_node("answer", build_answer_node(llm, workspace_id))
+    graph.add_node("answer", build_answer_node(llm, workspace_id, explain=explain))
     graph.add_node("small_talk", build_small_talk_node(llm, workspace_id))
     graph.add_conditional_edges(
         START, route_turn, {"retrieve": "retrieve", "small_talk": "small_talk"}

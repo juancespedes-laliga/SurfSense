@@ -5,7 +5,11 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app.agents.chat.documents_only.answer import _history, missing_groups
+from app.agents.chat.documents_only.answer import (
+    _history,
+    clean_model_text,
+    missing_groups,
+)
 from app.agents.chat.documents_only.retrieve import (
     _search_query,
     is_follow_up,
@@ -89,6 +93,10 @@ def test_switch(monkeypatch, value, expected):
         "que es muy importante en esto y no puedo olvidar?",
         "y como seria en niños?",
         "¿En qué parte?",
+        "exsplicame un poco mas detallado sobre los pasos",
+        "puedes explicarme mejor los pasos por favor",
+        "expplicame los pasos de el flujo",
+        "el flujo que me mostraste en la imagen anterior",
     ],
 )
 def test_questions_that_lean_on_the_previous_turn_are_follow_ups(question):
@@ -100,10 +108,29 @@ def test_questions_that_lean_on_the_previous_turn_are_follow_ups(question):
     [
         "si no soy medico puedo decidir sobre el diagnostico de un paciente?",
         "¿qué hago si un adulto se atraganta con un objeto?",
+        "explicame detalladamente los pasos del protocolo de londres",
+        "cual es la dosis de paracetamol para adultos con fiebre alta",
+        "cual es el flujo de reporte de eventos adversos",
+        "¿Qué es el protocolo de Londres?",
     ],
 )
 def test_full_new_questions_are_not_follow_ups(question):
     assert not is_follow_up(question)
+
+
+def test_chained_follow_ups_reach_back_to_the_question_with_the_topic():
+    messages = [
+        HumanMessage(content="¿qué hago si un adulto se atraganta con un objeto?"),
+        AIMessage(content="Cinco golpes en la espalda [1]."),
+        HumanMessage(content="exsplicame un poco mas detallado sobre los pasos"),
+        AIMessage(content="Tus documentos no tratan este tema."),
+        HumanMessage(content="que tiene que ver el protocolo de londres con esto?"),
+    ]
+    assert _search_query(messages) == (
+        "¿qué hago si un adulto se atraganta con un objeto? "
+        "exsplicame un poco mas detallado sobre los pasos "
+        "que tiene que ver el protocolo de londres con esto?"
+    )
 
 
 def test_follow_up_with_a_back_reference_is_searched_with_the_previous_question():
@@ -124,6 +151,36 @@ def test_history_drops_old_citations_and_echoed_question_tags():
         HumanMessage(content="¿y eso?"),
     ]
     assert [m.content for m in _history(messages)] == ["¿qué hago?", "Cinco golpes."]
+
+
+def test_questions_about_a_shown_figure_reach_back_to_its_topic():
+    messages = [
+        HumanMessage(content="¿qué hago si un adulto se atraganta con un objeto?"),
+        AIMessage(content="Cinco golpes en la espalda [1]."),
+        HumanMessage(content="expplicame los pasos de el flujo"),
+        AIMessage(content="Tus documentos no tratan este tema."),
+        HumanMessage(content="el flujo que me mostraste en la imagen anterior"),
+    ]
+    assert _search_query(messages).startswith(
+        "¿qué hago si un adulto se atraganta con un objeto?"
+    )
+
+
+def test_short_question_with_its_own_topic_is_searched_alone():
+    messages = [
+        HumanMessage(content="¿Cuáles son los cinco momentos de la higiene de manos?"),
+        AIMessage(content="Antes del contacto con el paciente [1]."),
+        HumanMessage(content="¿Qué es el protocolo de Londres?"),
+    ]
+    assert _search_query(messages) == "¿Qué es el protocolo de Londres?"
+
+
+def test_model_text_loses_math_markup_and_copied_figures():
+    figure = "![Figura 6](/api/v1/figuras/" + "a" * 64 + ".png)"
+    text = f"Paso uno [1].\n\n{figure}\n\n$*Para las pacientes en embarazo$ [2]."
+    assert clean_model_text(text) == (
+        "Paso uno [1].\n\n*Para las pacientes en embarazo [2]."
+    )
 
 
 def test_group_missing_from_the_excerpts_is_reported():

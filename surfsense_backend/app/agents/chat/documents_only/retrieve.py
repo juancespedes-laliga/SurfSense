@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import os
 import re
+import unicodedata
 from typing import Any
 
 from langchain_core.messages import HumanMessage
@@ -64,33 +65,96 @@ _BACK_REFERENCES = re.compile(
 )
 # "¿y en niños?", "¿y si no responde?", "¿pero qué pasa...?"
 _FOLLOW_UP_START = re.compile(r"^\W*(y|pero|o sea|entonces|ademas|además)\b", re.IGNORECASE)
+# Words that ask for more without naming a topic: "explícame un poco más
+# detallado sobre los pasos" has none of its own. Stems match as prefixes of
+# folded words, so typos like "exsplicame" and inflections still match.
+_REQUEST_STEMS = (
+    "explic", "exsplic", "esplic", "detall", "ampli", "profundi", "ejempl",
+    "sencill", "resum", "inform", "entiend", "comprend", "signific", "aclar",
+)
+_FILLER_WORDS = frozenset(
+    "paso pasos poco mejor simple claro clara cuenta cuentame dime dame dice "
+    "decir puedes puede puedo podrias podria quiero quisiera favor porfa "
+    "porfavor sobre como cual cuales este esta esto estos estas para pero "
+    "porque donde cuando tiene tienen debo debe deben hacer hago haga seria "
+    "entonces tambien ademas otra otro otros otras mucho mucha bien algo todo "
+    "toda todos punto puntos parte partes tema aspecto aspectos quiere vez "
+    "nuevo nueva nuevamente mismo misma "
+    # What an answer showed ("el flujo de la imagen anterior"): they point
+    # back at it rather than name a topic.
+    "flujo flujos flujograma algoritmo diagrama figura imagen grafico tabla "
+    "cuadro esquema proceso procedimiento secuencia etapas orden respuesta "
+    "anterior previa previo arriba mostraste mostrado mostro dijiste "
+    "explicaste mencionaste enviaste".split()
+)
+_MIN_TOPIC_WORD = 4
+_FOLLOW_UP_CHAIN = 3
+_REPEATED_LETTER = re.compile(r"(.)\1+")
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()
+
+
+def _squeeze(word: str) -> str:
+    """Typos often double a letter ("expplicame"): compare without repeats."""
+    return _REPEATED_LETTER.sub(r"\1", word)
+
+
+_SQUEEZED_FILLER = frozenset(_squeeze(w) for w in _FILLER_WORDS)
+_SQUEEZED_STEMS = tuple(_squeeze(s) for s in _REQUEST_STEMS)
+
+
+def _topic_words(question: str) -> int:
+    """Words that name a topic, i.e. not request words ("más", "pasos"...)."""
+    count = 0
+    for word in _WORDS.findall(_fold(question)):
+        word = _squeeze(word)
+        if (
+            len(word) >= _MIN_TOPIC_WORD
+            and word not in _SQUEEZED_FILLER
+            and not word.startswith(_SQUEEZED_STEMS)
+        ):
+            count += 1
+    return count
 
 
 def is_follow_up(question: str) -> bool:
-    """True when the question leans on the previous turn for its subject."""
+    """True when the question leans on the previous turn for its subject.
+
+    A short question counts only if it names at most one topic word: "¿En qué
+    parte?" leans on the previous turn, "¿Qué es el protocolo de Londres?"
+    does not.
+    """
     if not question:
         return False
+    topics = _topic_words(question)
     return (
-        len(_WORDS.findall(question)) <= _FOLLOW_UP_MAX_WORDS
+        (len(_WORDS.findall(question)) <= _FOLLOW_UP_MAX_WORDS and topics <= 1)
         or bool(_BACK_REFERENCES.search(question))
         or bool(_FOLLOW_UP_START.search(question))
+        or topics == 0
     )
 
 
 def _search_query(messages: list[Any]) -> str:
-    """Latest question, plus the one before it when the latest is a follow-up.
+    """Latest question, plus the earlier ones it leans on.
 
     A follow-up like "where was it founded?" or "what must I not forget about
-    that?" names no subject; the previous question supplies it. A full new
-    question is searched on its own, so the excerpts match what was asked now
-    instead of the earlier topic.
+    that?" names no subject; the earlier questions supply it, going back past
+    other follow-ups ("¿y los pasos?" → "¿y eso qué tiene que ver?") to the
+    last question that named a topic. A full new question is searched on its
+    own, so the excerpts match what was asked now instead of the earlier topic.
     """
-    questions = _questions(messages, limit=2)
+    questions = _questions(messages, limit=_FOLLOW_UP_CHAIN + 1)
     if not questions:
         return ""
-    if not is_follow_up(questions[0]):
-        return questions[0]
-    return " ".join(reversed(questions))
+    used = [questions[0]]
+    for earlier in questions[1:]:
+        if not is_follow_up(used[-1]):
+            break
+        used.append(earlier)
+    return " ".join(reversed(used))
 
 
 def _questions(messages: list[Any], *, limit: int) -> list[str]:

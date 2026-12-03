@@ -37,6 +37,7 @@ _LIST_PREFIX = re.compile(r"^(\s*(?:[-*+•]|\d+[.)])\s+)")
 # Saying what the documents do NOT cover is honest, not invented.
 _ABSENCE = re.compile(
     r"\b(no (?:se )?(?:describe|describen|contiene|contienen|menciona|mencionan|"
+    r"trata|tratan|define|definen|explica|explican|"
     r"incluye|incluyen|especifica|especifican|detalla|detallan|aparece|aparecen|"
     r"encontr\w*|hay informaci\w*)|sin informaci\w*|reformul\w*|menciona el documento)",
     re.IGNORECASE,

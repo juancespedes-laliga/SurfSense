@@ -17,6 +17,7 @@ import {
 	Globe2,
 	Layers3,
 	LayoutGrid,
+	Lightbulb,
 	Plus,
 	Settings2,
 	SquareIcon,
@@ -128,18 +129,27 @@ const COMPOSER_PLACEHOLDER_LONG =
 	"Research the live web, scrape platforms, automate briefs. Use / for prompts, @ for docs";
 const COMPOSER_PLACEHOLDER_SHORT = "Ask anything, use / or @";
 
-// Scopes offered in the composer. Only documents while the backend runs the
-// documents-only chat (SURFSENSE_DOCUMENTS_ONLY_CHAT); add "web" or "all" back
-// here when that mode is turned off.
-const ENABLED_SEARCH_SCOPES: readonly string[] = ["documents"];
+// Answer modes offered in the composer while the backend runs the
+// documents-only chat (SURFSENSE_DOCUMENTS_ONLY_CHAT): "documents" answers only
+// from the documents; "explain" adds a general explanation marked as not coming
+// from them. Add "web" or "all" back here when that mode is turned off.
+const ENABLED_SEARCH_SCOPES: readonly string[] = ["documents", "explain"];
 
 const ALL_SEARCH_SCOPE_OPTIONS = [
 	{
 		value: "documents",
-		label: "Docs",
-		ariaLabel: "Search through documents",
-		tooltip: "Search only documents saved in this workspace.",
+		label: "Documentos",
+		ariaLabel: "Responder solo con tus documentos",
+		tooltip: "Responde solo con lo que dicen tus documentos, con citas y fuente.",
 		icon: Files,
+	},
+	{
+		value: "explain",
+		label: "Explicar",
+		ariaLabel: "Responder con tus documentos y una explicación general",
+		tooltip:
+			"Lo que dicen tus documentos (con citas) y después una explicación general, marcada como que no proviene de tus documentos.",
+		icon: Lightbulb,
 	},
 	{
 		value: "web",
@@ -1530,7 +1540,7 @@ const ComposerAction: FC<ComposerActionProps> = ({
 						value={searchScope}
 						options={SEARCH_SCOPE_OPTIONS}
 						onValueChange={handleSearchScopeChange}
-						ariaLabel="Search scope"
+						ariaLabel="Modo de respuesta"
 						className="inline-flex shrink-0"
 					/>
 				) : null}

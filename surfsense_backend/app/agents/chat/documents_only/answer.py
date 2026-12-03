@@ -2,23 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 import re
 import unicodedata
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from sqlalchemy import select
 
 from app.agents.chat.multi_agent_chat.shared.citations import load_registry
 from app.agents.chat.multi_agent_chat.shared.citations.markers import (
     to_frontend_payload,
 )
+from app.db import Document, shielded_async_session
 from app.services.figures import strip_figures
 
 from .figures import cited_numbers, figures_with_citations, tag_figure
-from .grounding import ground_answer
+from .explain import GENERAL_NOTE as EXPLAIN_GENERAL_NOTE
+from .explain import GENERAL_PROMPT as EXPLAIN_GENERAL_PROMPT
+from .explain import NOT_COVERED as EXPLAIN_NOT_COVERED
+from .explain import compose as compose_explanation
+from .explain import safe_general_text, split_sections
+from .grounding import NOT_IN_DOCUMENTS, ground_answer
 from .models import load_small_llm, load_vision_llm
 from .retrieve import is_follow_up, latest_question
 from .routing import is_meta_question, latest_images
@@ -97,7 +107,9 @@ def _history(messages: list[Any]) -> list[Any]:
         elif isinstance(message, AIMessage) and not message.tool_calls:
             # Attached figure links are for the user, not the model.
             text = strip_figures(_plain_text(message.content))
-            text = _SOURCES_FOOTER.sub("", text).replace(NOT_FROM_DOCUMENTS_NOTE, "")
+            text = _SOURCES_FOOTER.sub("", text)
+            for note in (NOT_FROM_DOCUMENTS_NOTE, EXPLAIN_GENERAL_NOTE):
+                text = text.replace(note, "")
             text = _OLD_CITATION.sub("", _ECHOED_QUESTION.sub("", text)).strip()
         else:
             continue
@@ -142,7 +154,10 @@ def _group_note(groups: list[str]) -> str:
     )
 
 
-def build_answer_node(llm: Any, workspace_id: int):
+def build_answer_node(llm: Any, workspace_id: int, *, explain: bool = False):
+    """``explain``: add a marked general explanation after the documents part
+    (the "Explicar" mode the user picks in the chat; never decided per question)."""
+
     async def answer(state: DocumentsOnlyState) -> dict[str, Any]:
         messages = state.get("messages", [])
         context = state.get("retrieved_context") or _NO_CONTEXT
@@ -162,6 +177,7 @@ def build_answer_node(llm: Any, workspace_id: int):
         # The excerpts go with the instructions and the user's turn is their
         # question alone: a local model that sees the question wrapped in tags
         # tends to echo the tags back into its answer.
+        explaining = explain and not images
         system = f"{_PROMPT}{note}\n\n{context}"
         history = _history(messages) if is_follow_up(question) else []
         prompt = [
@@ -174,24 +190,85 @@ def build_answer_node(llm: Any, workspace_id: int):
         # calls): every sentence is checked against the excerpts first, and
         # only what they back up is shown. Statements about attached images
         # cannot be checked against documents, so those answers pass as-is.
-        reply = await model.ainvoke(
+        draft = model.ainvoke(
             prompt, config={"tags": [_INTERNAL_TAG, "documents-only-draft"]}
         )
-        text = _plain_text(reply.content)
+        if explaining:
+            # The documents part is the same answer as in "Documentos" mode;
+            # the general part is its own call, run alongside, that never
+            # sees the excerpts (see explain.GENERAL_PROMPT).
+            reply, general = await asyncio.gather(
+                draft, _general_explanation(llm, messages, question)
+            )
+        else:
+            reply, general = await draft, ""
+        text = clean_model_text(_plain_text(reply.content))
+        covered = True
         if not images:
             text, dropped = ground_answer(text, retrieved)
             if dropped:
                 logger.info("[documents_only] dropped %d unsupported sentence(s)", dropped)
+            covered = bool(text) and text not in (NOT_IN_DOCUMENTS, EXPLAIN_NOT_COVERED)
         registry = load_registry(state)
-        text += _figures_markdown(
-            text, retrieved, state.get("figure_candidates"), registry
-        )
-        text += _sources_markdown(text, registry)
+        if covered:
+            text += _figures_markdown(
+                text, retrieved, state.get("figure_candidates"), registry
+            )
+            text += await _sources_markdown(text, registry)
+        if explaining and (general or not covered):
+            # Documents part first (checked, cited), then the general
+            # explanation under its own heading, marked as not from documents.
+            text = compose_explanation(text, general, covered)
         await _stream_to_chat(text)
         reply.content = text
         return {"messages": [reply]}
 
     return answer
+
+
+async def _general_explanation(llm: Any, messages: list[Any], question: str) -> str:
+    """The marked general part of an "Explicar" answer ("" if it fails).
+
+    Sees the recent conversation, so "explain the steps of the flow" is about
+    the flow shown before, and never the excerpts.
+    """
+    prompt = [
+        SystemMessage(content=EXPLAIN_GENERAL_PROMPT),
+        *(_history(messages) if is_follow_up(question) else []),
+        HumanMessage(content=question),
+    ]
+    try:
+        reply = await llm.ainvoke(
+            prompt, config={"tags": [_INTERNAL_TAG, "documents-only-general"]}
+        )
+    except Exception:
+        logger.exception("[documents_only] general explanation failed")
+        return ""
+    # A stray section marker still splits off anything before it.
+    _, general = split_sections(_plain_text(reply.content))
+    return safe_general_text(general or _plain_text(reply.content))
+
+
+# Math delimiters: a model sometimes wraps a copied footnote ("*Para las
+# pacientes…") in $…$, and the chat then renders it as a formula, one letter
+# per line.
+_MATH = re.compile(r"\$\$?(?P<body>[^$\n]+?)\$\$?|\\\((?P<inline>[^\n]+?)\\\)")
+_LATEX_TEXT = re.compile(r"\\(?:text|mathrm|textbf|textit)\{([^{}]*)\}")
+_LATEX_COMMAND = re.compile(r"\\[a-zA-Z]+\s?|[{}^_]")
+
+
+def _unmath(match: re.Match[str]) -> str:
+    body = match.group("body") or match.group("inline") or ""
+    body = _LATEX_TEXT.sub(r"\1", body)
+    return _LATEX_COMMAND.sub("", body).replace("\\ ", " ").strip()
+
+
+def clean_model_text(text: str) -> str:
+    """Drop figure links the model copied (the answer adds its own figures
+    under the paragraphs that cite them) and math markup around plain text."""
+    text = strip_figures(text)
+    text = _MATH.sub(_unmath, text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def _figures_markdown(
@@ -216,25 +293,99 @@ def _figures_markdown(
     return "\n\n" + "\n\n".join(figures) if figures else ""
 
 
-def _sources_markdown(text: str, registry: Any) -> str:
-    """A closing line naming the documents the answer cites ("" if none).
+def _source_root() -> str | None:
+    """The shared folder as users know it (``\\\\server\\share\\…``), if set.
+
+    ``DOCUMENTS_SOURCE_ROOT`` wins; otherwise ``SYNC_CARPETA`` when it is a
+    Windows path (the sync container sees the same folder under /mnt).
+    """
+    root = os.getenv("DOCUMENTS_SOURCE_ROOT") or os.getenv("SYNC_CARPETA") or ""
+    root = root.strip().rstrip("\\/")
+    return root if "\\" in root else None
+
+
+def full_source_path(title: str, metadata: dict[str, Any] | None) -> str:
+    """Where a synced file lives: shared folder + its path inside it.
+
+    Falls back to "<folder>\\<path>" without a configured root, and to the
+    title for documents that did not come from a synced folder.
+    """
+    metadata = metadata or {}
+    file_path = metadata.get("file_path")
+    if not isinstance(file_path, str) or not file_path:
+        return title
+    inner = file_path.strip("/\\").replace("/", "\\")
+    folder = str(metadata.get("folder_name") or "").strip("/\\")
+    root = _source_root()
+    if root:
+        # The root already ends in the synced folder ("…\2. SEGURIDAD DEL PACIENTE").
+        if folder and not root.endswith(folder):
+            root = f"{root}\\{folder}"
+        return f"{root}\\{inner}"
+    return f"{folder}\\{inner}" if folder else inner
+
+
+async def _document_paths(document_ids: list[int]) -> dict[int, str]:
+    """Full paths of the given documents ({} when the lookup fails)."""
+    if not document_ids:
+        return {}
+    try:
+        async with shielded_async_session() as session:
+            rows = await session.execute(
+                select(Document.id, Document.title, Document.document_metadata).where(
+                    Document.id.in_(document_ids)
+                )
+            )
+            return {
+                doc_id: full_source_path(title, metadata)
+                for doc_id, title, metadata in rows.all()
+            }
+    except Exception:
+        logger.exception("[documents_only] could not read source paths")
+        return {}
+
+
+_SOURCE_HREF_PREFIX = "#fuente:"
+
+
+def _source_link(title: str, path: str | None) -> str:
+    """``[title](#fuente:<encoded path>)``, or the bare title with no path.
+
+    A ``#`` link survives the chat's URL sanitizing (a custom scheme would
+    not); the chat renders it as a button, never navigates to it.
+    """
+    label = title.replace("[", "\\[").replace("]", "\\]")
+    if not path or path == title:
+        return label
+    return f"[{label}]({_SOURCE_HREF_PREFIX}{quote(path, safe='')})"
+
+
+async def _sources_markdown(text: str, registry: Any) -> str:
+    """A closing line naming the cited documents ("" if none).
 
     The citation chips show excerpt numbers; this tells the reader at a glance
-    which documents the answer comes from.
+    which files the answer comes from. Each name links to ``#fuente:<path>``;
+    the chat turns those links into a button that opens a modal with the
+    file's full path in the shared folder.
     """
     if registry is None:
         return ""
-    titles: list[str] = []
+    cited: list[tuple[str, int | None]] = []
     for n in cited_numbers(text):
         entry = registry.resolve(n)
-        title = (getattr(entry, "display", None) or {}).get("title") if entry else None
-        if title and title not in titles:
-            titles.append(title)
-    if not titles:
+        if not entry:
+            continue
+        title = (getattr(entry, "display", None) or {}).get("title")
+        doc_id = (getattr(entry, "locator", None) or {}).get("document_id")
+        if title and all(title != t for t, _ in cited):
+            cited.append((title, doc_id))
+    if not cited:
         return ""
-    if len(titles) == 1:
-        return f"\n\n---\n{_SOURCES_LABEL[0]} {titles[0]}"
-    return f"\n\n---\n{_SOURCES_LABEL[1]}\n" + "\n".join(f"- {t}" for t in titles)
+    paths = await _document_paths([d for _, d in cited if isinstance(d, int)])
+    sources = [_source_link(title, paths.get(doc_id)) for title, doc_id in cited]
+    if len(sources) == 1:
+        return f"\n\n---\n{_SOURCES_LABEL[0]} {sources[0]}"
+    return f"\n\n---\n{_SOURCES_LABEL[1]}\n" + "\n".join(f"- {s}" for s in sources)
 
 
 async def _stream_to_chat(text: str) -> None:

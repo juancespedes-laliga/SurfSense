@@ -43,7 +43,10 @@ async def build_main_agent_for_thread(
 ) -> Any:
     if documents_only_enabled():
         return build_documents_only_agent(
-            llm=llm, workspace_id=workspace_id, checkpointer=checkpointer
+            llm=llm,
+            workspace_id=workspace_id,
+            checkpointer=checkpointer,
+            explain=retrieval_scope is RetrievalScope.EXPLAIN,
         )
     return await agent_factory(
         llm=llm,

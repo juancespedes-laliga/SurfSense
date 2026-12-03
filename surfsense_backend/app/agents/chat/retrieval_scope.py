@@ -12,10 +12,13 @@ class RetrievalScope(StrEnum):
     DOCUMENTS = "documents"
     WEB = "web"
     ALL = "all"
+    # Documents only, plus a general explanation marked as not coming from them
+    # (documents-only chat). Elsewhere it retrieves exactly like DOCUMENTS.
+    EXPLAIN = "explain"
 
     @property
     def allows_documents(self) -> bool:
-        return self in {RetrievalScope.DOCUMENTS, RetrievalScope.ALL}
+        return self in {RetrievalScope.DOCUMENTS, RetrievalScope.ALL, RetrievalScope.EXPLAIN}
 
     @property
     def allows_web(self) -> bool:
@@ -94,7 +97,7 @@ def denied_retrieval_tools(
 def retrieval_scope_prompt(scope: RetrievalScope) -> str:
     """Model-facing explanation; runtime deny rules remain authoritative."""
 
-    if scope is RetrievalScope.DOCUMENTS:
+    if scope in (RetrievalScope.DOCUMENTS, RetrievalScope.EXPLAIN):
         return (
             "\n<retrieval_scope>Use only the workspace knowledge base for "
             "retrieval. Do not retrieve public web or connected-app data. "

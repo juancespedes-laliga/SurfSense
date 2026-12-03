@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { useElectronAPI } from "@/hooks/use-platform";
 import { FigureImage } from "@/components/figures/figure-image";
+import { SourceLink, sourcePathFromHref } from "@/components/sources/source-link";
 import { placeFiguresNearCitations, resolveFigureSrc } from "@/lib/figures";
 import { documentsApiService } from "@/lib/apis/documents-api.service";
 import { getVirtualPathDisplay } from "@/lib/chat/virtual-path-display";
@@ -396,6 +397,8 @@ const defaultComponents = memoizeMarkdownComponents({
 	},
 	a: function A({ className, children, ...props }) {
 		const urlMap = useCitationUrlMap();
+		const sourcePath = sourcePathFromHref(props.href);
+		if (sourcePath) return <SourceLink path={sourcePath}>{children}</SourceLink>;
 		return (
 			<a
 				className={cn("aui-md-a font-medium text-primary underline underline-offset-4", className)}

@@ -10,7 +10,8 @@ import {
 import { parseRetrievalScopeCookie } from "../../../lib/chat/retrieval-scope-preferences";
 
 test("retrieval scope contract is closed and defaults to documents", () => {
-	assert.deepEqual(RETRIEVAL_SCOPES, ["documents", "web", "all"]);
+	assert.deepEqual(RETRIEVAL_SCOPES, ["documents", "web", "all", "explain"]);
+	assert.equal(isRetrievalScope("explain"), true);
 	assert.equal(DEFAULT_RETRIEVAL_SCOPE, "documents");
 	assert.equal(isRetrievalScope("all"), true);
 	assert.equal(isRetrievalScope("invalid"), false);
