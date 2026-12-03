@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import os
 import re
 from typing import Any
 
@@ -51,19 +53,42 @@ def latest_question(messages: list[Any]) -> str:
 # adding the previous question would pull the search back to the old topic.
 _FOLLOW_UP_MAX_WORDS = 5
 _WORDS = re.compile(r"\w+")
+# Words that point back at the previous turn ("¿qué no puedo olvidar sobre
+# eso?"): the question has no subject of its own whatever its length.
+_BACK_REFERENCES = re.compile(
+    r"\b(eso|esto|esa|ese|esas|esos|aquello|ahi|ahí|alli|allí|anterior|"
+    r"lo mismo|en ese caso|en este caso|tambien|también|entonces|dicho|"
+    r"lo que dijiste|lo que dices|mencionaste|explicame mas|explícame más|"
+    r"mas detalle|más detalle)\b",
+    re.IGNORECASE,
+)
+# "¿y en niños?", "¿y si no responde?", "¿pero qué pasa...?"
+_FOLLOW_UP_START = re.compile(r"^\W*(y|pero|o sea|entonces|ademas|además)\b", re.IGNORECASE)
+
+
+def is_follow_up(question: str) -> bool:
+    """True when the question leans on the previous turn for its subject."""
+    if not question:
+        return False
+    return (
+        len(_WORDS.findall(question)) <= _FOLLOW_UP_MAX_WORDS
+        or bool(_BACK_REFERENCES.search(question))
+        or bool(_FOLLOW_UP_START.search(question))
+    )
 
 
 def _search_query(messages: list[Any]) -> str:
-    """Latest question, plus the one before it when the latest is a short follow-up.
+    """Latest question, plus the one before it when the latest is a follow-up.
 
-    A follow-up like "where was it founded?" names no subject; the previous
-    question supplies it. A full new question is searched on its own, so the
-    excerpts match what was asked now instead of the earlier topic.
+    A follow-up like "where was it founded?" or "what must I not forget about
+    that?" names no subject; the previous question supplies it. A full new
+    question is searched on its own, so the excerpts match what was asked now
+    instead of the earlier topic.
     """
     questions = _questions(messages, limit=2)
     if not questions:
         return ""
-    if len(_WORDS.findall(questions[0])) > _FOLLOW_UP_MAX_WORDS:
+    if not is_follow_up(questions[0]):
         return questions[0]
     return " ".join(reversed(questions))
 
@@ -140,7 +165,7 @@ def build_retrieve_node(workspace_id: int):
                 session, workspace_id=workspace_id, query=query, pinned=pinned
             )
         rendered = await asyncio.to_thread(
-            build_context, query, hits, registry, reranker=reranker
+            _render_within_budget, query, hits, registry, reranker
         )
         return {
             "retrieved_context": rendered,
@@ -149,6 +174,35 @@ def build_retrieve_node(workspace_id: int):
         }
 
     return retrieve
+
+
+# The excerpts travel with the instructions, which the model call refuses to
+# trim, so they must fit the model's input budget with room for the prompt,
+# history and question. ~12k characters is ~3.5k tokens of Spanish text.
+_MAX_CONTEXT_CHARS = int(os.getenv("DOCUMENTS_ONLY_MAX_CONTEXT_CHARS", "12000"))
+
+
+def _render_within_budget(
+    query: str, hits: list[Any], registry: Any, reranker: Any
+) -> str | None:
+    """Render the excerpts, dropping the weakest ones until they fit the budget.
+
+    Hits arrive best first; the last hit goes first, then the last chunks of
+    the one left. Dropped passages may stay registered; unused numbers are
+    harmless.
+    """
+    rendered = build_context(query, hits, registry, reranker=reranker)
+    while (
+        rendered
+        and len(rendered) > _MAX_CONTEXT_CHARS
+        and (len(hits) > 1 or len(hits[0].chunks) > 1)
+    ):
+        if len(hits) > 1:
+            hits = hits[:-1]
+        else:
+            hits = [dataclasses.replace(hits[0], chunks=hits[0].chunks[:-1])]
+        rendered = build_context(query, hits, registry, reranker=reranker)
+    return rendered
 
 
 # Figure chunks nearest to the question; the answer keeps only those whose
@@ -198,4 +252,4 @@ async def _figure_candidates(
     return figures
 
 
-__all__ = ["build_retrieve_node", "latest_question"]
+__all__ = ["build_retrieve_node", "is_follow_up", "latest_question"]

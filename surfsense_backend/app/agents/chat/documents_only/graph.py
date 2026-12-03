@@ -16,13 +16,16 @@ from app.agents.chat.shared.context import SurfSenseContextSchema
 
 from .answer import build_answer_node, build_small_talk_node
 from .retrieve import build_retrieve_node, latest_question
-from .routing import is_small_talk, latest_images
+from .routing import is_meta_question, is_small_talk, latest_images
 from .state import DocumentsOnlyState
 
 
 def route_turn(state: DocumentsOnlyState) -> str:
     messages = state.get("messages", [])
-    if not latest_images(messages) and is_small_talk(latest_question(messages)):
+    question = latest_question(messages)
+    if not latest_images(messages) and (
+        is_small_talk(question) or is_meta_question(question)
+    ):
         return "small_talk"
     return "retrieve"
 

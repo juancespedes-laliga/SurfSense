@@ -117,6 +117,14 @@ async def _generate_title(
             if user_image_data_urls
             else ""
         )
+        from app.agents.chat.documents_only import documents_only_enabled
+
+        if documents_only_enabled():
+            # A local model answers one request at a time: a title call sent
+            # alongside the answer makes the answer wait behind it. The
+            # question itself makes a fine title.
+            return _title_from_question(title_seed), None
+
         prompt = TITLE_GENERATION_PROMPT.replace(
             "{user_query}", title_seed[:500] or "(message)"
         )
@@ -175,6 +183,20 @@ async def _generate_title(
     except Exception:
         logger.exception("[TitleGen] _generate_title failed")
         return None, None
+
+
+_TITLE_MAX_CHARS = 60
+
+
+def _title_from_question(question: str) -> str | None:
+    """Short title from the question text: first words, cut on a word boundary."""
+    text = " ".join(question.split()).strip("¿?¡!.,;: ")
+    if not text:
+        return None
+    if len(text) > _TITLE_MAX_CHARS:
+        cut = text[:_TITLE_MAX_CHARS].rsplit(" ", 1)[0]
+        text = (cut or text[:_TITLE_MAX_CHARS]).rstrip(",;:") + "…"
+    return text[0].upper() + text[1:]
 
 
 async def maybe_emit_title_update(

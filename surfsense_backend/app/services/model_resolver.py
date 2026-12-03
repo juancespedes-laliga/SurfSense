@@ -61,18 +61,17 @@ def _register_ollama_model(model_string: str, model_id: str) -> None:
         aliases = dict.fromkeys(
             (model_string, f"ollama/{model_id}", f"ollama_chat/{model_id}")
         )
-        payload = {
-            alias: {
-                "input_cost_per_token": 0.0,
-                "output_cost_per_token": 0.0,
-                "litellm_provider": provider,
-                "mode": "chat",
-            }
-            for alias in aliases
-            if alias not in litellm.model_cost
-        }
-        if payload:
-            litellm.register_model(payload)
+        # Written straight into the catalog: ``litellm.register_model`` itself
+        # asks Ollama for the model's details (~9 s per call on a shared
+        # server), the very lookup this entry exists to avoid.
+        for alias in aliases:
+            if alias not in litellm.model_cost:
+                litellm.model_cost[alias] = {
+                    "input_cost_per_token": 0.0,
+                    "output_cost_per_token": 0.0,
+                    "litellm_provider": provider,
+                    "mode": "chat",
+                }
     except Exception:
         # Registration is only a speed-up; LiteLLM still works without it.
         pass
