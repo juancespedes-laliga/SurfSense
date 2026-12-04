@@ -11,7 +11,6 @@ import {
 	ClipboardPaste,
 	CopyIcon,
 	Dot,
-	DownloadIcon,
 	ExternalLink,
 	Globe,
 	MessageCircleReply,
@@ -31,6 +30,7 @@ import {
 	CitationMetadataProvider,
 	useAllCitationMetadata,
 } from "@/components/assistant-ui/citation-metadata-context";
+import { ExportAnswerMenu } from "@/components/assistant-ui/export-answer-menu";
 import { MessageTimestamp } from "@/components/assistant-ui/message-timestamp";
 import { RevertTurnButton } from "@/components/assistant-ui/revert-turn-button";
 import {
@@ -636,16 +636,6 @@ const AssistantActionBar: FC = () => {
 		setCopiedAnswer(true);
 		window.setTimeout(() => setCopiedAnswer(false), 1500);
 	};
-	const downloadAnswer = () => {
-		const url = URL.createObjectURL(
-			new Blob([answerText], { type: "text/markdown;charset=utf-8" })
-		);
-		const anchor = document.createElement("a");
-		anchor.href = url;
-		anchor.download = "response.md";
-		anchor.click();
-		URL.revokeObjectURL(url);
-	};
 
 	return (
 		<ActionBarPrimitive.Root
@@ -657,13 +647,7 @@ const AssistantActionBar: FC = () => {
 			<TooltipIconButton tooltip="Copy answer" onClick={copyAnswer} disabled={!answerText}>
 				{copiedAnswer ? <CheckIcon /> : <CopyIcon />}
 			</TooltipIconButton>
-			<TooltipIconButton
-				tooltip="Download answer as Markdown"
-				onClick={downloadAnswer}
-				disabled={!answerText}
-			>
-				<DownloadIcon />
-			</TooltipIconButton>
+			<ExportAnswerMenu answerText={answerText} />
 			{isLast && (
 				<ActionBarPrimitive.Reload asChild>
 					<TooltipIconButton tooltip="Regenerate response">

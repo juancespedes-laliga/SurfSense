@@ -6,10 +6,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { NavItem, User, Workspace } from "../../types/layout.types";
-import {
-	NotificationsDropdown,
-	type NotificationsDropdownData,
-} from "../sidebar/NotificationsDropdown";
+import type { NotificationsDropdownData } from "../sidebar/NotificationsDropdown";
 import { SidebarUserProfile } from "../sidebar/SidebarUserProfile";
 import { WorkspaceAvatar } from "./WorkspaceAvatar";
 
@@ -54,7 +51,6 @@ export function IconRail({
 	onUserSettings,
 	onAnnouncements,
 	announcementUnreadCount = 0,
-	notifications,
 	onLogout,
 	theme,
 	setTheme,
@@ -162,9 +158,6 @@ export function IconRail({
 				isCollapsed
 				theme={theme}
 				setTheme={setTheme}
-				topContent={
-					notifications ? <NotificationsDropdown notifications={notifications} /> : undefined
-				}
 			/>
 		</div>
 	);

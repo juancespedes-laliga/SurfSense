@@ -25,6 +25,7 @@ import type { DocumentTypeEnum } from "@/contracts/types/document.types";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { getDocumentTypeLabel } from "@/lib/documents/document-type-labels";
 import { cn } from "@/lib/utils";
+import { CarpetasRedButton } from "./CarpetasRedDialog";
 import { getDocumentTypeIcon } from "./DocumentTypeIcon";
 
 function DocumentTypeFilterList({
@@ -244,6 +245,7 @@ export function DocumentsFilters({
 					{isUploading ? <Spinner size="xs" /> : <Upload size={13} />}
 					<span className="truncate">{isUploading ? t("uploading") : t("upload_files")}</span>
 				</Button>
+				<CarpetasRedButton />
 				{connectRepoHref ? (
 					<Tooltip>
 						<TooltipTrigger asChild>

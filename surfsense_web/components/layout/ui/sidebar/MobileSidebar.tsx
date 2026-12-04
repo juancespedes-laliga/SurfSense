@@ -6,7 +6,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { ChatItem, NavItem, PageUsage, User, Workspace } from "../../types/layout.types";
 import { WorkspaceAvatar } from "../icon-rail/WorkspaceAvatar";
-import { NotificationsDropdown, type NotificationsDropdownData } from "./NotificationsDropdown";
+import type { NotificationsDropdownData } from "./NotificationsDropdown";
 import { Sidebar } from "./Sidebar";
 import { SidebarUserProfile } from "./SidebarUserProfile";
 
@@ -91,7 +91,6 @@ export function MobileSidebar({
 	onUserSettings,
 	onAnnouncements,
 	announcementUnreadCount = 0,
-	notifications,
 	onLogout,
 	pageUsage,
 	theme,
@@ -176,14 +175,6 @@ export function MobileSidebar({
 						isCollapsed
 						theme={theme}
 						setTheme={setTheme}
-						topContent={
-							notifications ? (
-								<NotificationsDropdown
-									notifications={notifications}
-									onCloseMobileSidebar={() => onOpenChange(false)}
-								/>
-							) : undefined
-						}
 					/>
 				</div>
 

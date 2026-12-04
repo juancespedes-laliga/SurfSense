@@ -1124,7 +1124,8 @@ function AuthenticatedDocumentRightPanelBase({
 						onToggleType={onToggleType}
 						activeTypes={activeTypes}
 						onCreateFolder={() => handleCreateFolder(null)}
-						connectRepoHref={gitRemoteSettingsHref}
+						// "Connect a repo" button hidden in this deployment.
+						connectRepoHref={undefined}
 						repoConnected={Boolean(gitRemote)}
 						syncNeedsAttention={syncNeedsAttention}
 					/>

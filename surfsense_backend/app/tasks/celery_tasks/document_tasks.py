@@ -1269,6 +1269,11 @@ async def _index_local_folder_async(
     target_file_paths: list[str] | None = None,
 ):
     """Run local folder indexing with notification + heartbeat."""
+    from app.services.carpetas_red import asegurar_montaje
+
+    # Shared folders added by address are mounted on demand in each container.
+    await asyncio.to_thread(asegurar_montaje, folder_path)
+
     is_batch = bool(target_file_paths)
     is_full_scan = not target_file_paths
     file_count = len(target_file_paths) if target_file_paths else None
@@ -1418,7 +1423,14 @@ async def _index_local_folder_file_async(
     file_path: str,
     relative_path: str,
 ) -> str:
+    from app.services.carpetas_red import asegurar_montaje
     from app.tasks.connector_indexers.local_folder_indexer import index_scanned_file
+
+    try:
+        await asyncio.to_thread(asegurar_montaje, file_path)
+    except OSError:
+        logger.exception(f"Could not mount the shared folder of {file_path}")
+        return "failed"
 
     async with get_celery_session_maker()() as session:
         try:

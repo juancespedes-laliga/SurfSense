@@ -155,7 +155,8 @@ export function SidebarUserProfile({
 	const displayName = user.name || user.email.split("@")[0];
 	const downloadUrl = primary?.url ?? GITHUB_RELEASES_URL;
 	const downloadLabel = t("download_for_os", { os });
-	const showDownloadCta = !isDesktop && !isMobileOS && isDesktopViewport;
+	// Desktop-app download button hidden in this deployment.
+	const showDownloadCta = false as boolean;
 	const useMobileSubmenus = !isDesktopViewport;
 
 	const handleLanguageChange = (newLocale: "en" | "es" | "pt" | "hi" | "zh" | "ko") => {
@@ -500,7 +501,7 @@ export function SidebarUserProfile({
 
 							{renderLearnMoreSubmenu()}
 
-							{!isDesktop && !isMobileOS && (
+							{showDownloadCta && !isDesktop && !isMobileOS && (
 								<DropdownMenuItem asChild className="font-medium">
 									<a href={downloadUrl} target="_blank" rel="noopener noreferrer">
 										<Download className="h-4 w-4" strokeWidth={2.5} />
@@ -605,7 +606,7 @@ export function SidebarUserProfile({
 
 					{renderLearnMoreSubmenu()}
 
-					{!isDesktop && (
+					{showDownloadCta && !isDesktop && (
 						<DropdownMenuItem asChild className="font-medium">
 							<a href={downloadUrl} target="_blank" rel="noopener noreferrer">
 								<Download className="h-4 w-4" strokeWidth={2.5} />

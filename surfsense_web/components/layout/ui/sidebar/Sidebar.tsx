@@ -1,28 +1,24 @@
 "use client";
 
 import { useSetAtom } from "jotai";
-import { CreditCard, FolderSync, MessageCircleMore, SquarePen, Zap } from "lucide-react";
-import Link from "next/link";
+import { FolderSync, MessageCircleMore, SquarePen } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { type ReactNode, useMemo, useState } from "react";
 import { watchedFoldersRefreshAtom } from "@/atoms/documents/folder.atoms";
-import { ConnectAgentDialog } from "@/components/mcp/connect-agent-dialog";
 import { FolderWatchDialog } from "@/components/sources/FolderWatchDialog";
 import { Button } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useIsAnonymous } from "@/contexts/anonymous-mode";
 import { useLoginGate } from "@/contexts/login-gate";
 import { usePlatform } from "@/hooks/use-platform";
-import { getWorkspaceIdNumber, getWorkspaceIdParam } from "@/lib/route-params";
+import { getWorkspaceIdNumber } from "@/lib/route-params";
 import { cn } from "@/lib/utils";
 import { SIDEBAR_MIN_WIDTH } from "../../sidebar-preferences";
 import type { ChatItem, NavItem, PageUsage, User, Workspace } from "../../types/layout.types";
 import { ChatListItem } from "./ChatListItem";
-import { CreditBalanceDisplay } from "./CreditBalanceDisplay";
 import { NavSection } from "./NavSection";
-import { SidebarButton, SidebarButtonBadge } from "./SidebarButton";
+import { SidebarButton } from "./SidebarButton";
 import { SidebarCollapseButton } from "./SidebarCollapseButton";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarSection } from "./SidebarSection";
@@ -96,8 +92,6 @@ export function Sidebar({
 	onToggleCollapse,
 	navItems,
 	onNavItemClick,
-	onPlaygroundItemClick,
-	isPlaygroundSidebarOpen,
 	chats,
 	activeChatId,
 	onNewChat,
@@ -114,10 +108,8 @@ export function Sidebar({
 	onManageMembers,
 	onUserSettings,
 	onAnnouncements,
-	onNavigate,
 	announcementUnreadCount = 0,
 	onLogout,
-	pageUsage,
 	theme,
 	setTheme,
 	className,
@@ -137,22 +129,6 @@ export function Sidebar({
 	// New Chat. Pull them out of the nav items list so they don't also appear
 	// in the bottom NavSection. Documents is only present in navItems on mobile,
 	// where it opens the Documents workspace destination.
-	const automationsItem = useMemo(
-		() => navItems.find((item) => item.url.endsWith("/automations")),
-		[navItems]
-	);
-	const artifactsItem = useMemo(
-		() => navItems.find((item) => item.url.endsWith("/artifacts")),
-		[navItems]
-	);
-	const connectorsItem = useMemo(
-		() => navItems.find((item) => item.url.endsWith("/connectors")),
-		[navItems]
-	);
-	const playgroundItem = useMemo(
-		() => navItems.find((item) => item.url.endsWith("/playground")),
-		[navItems]
-	);
 	const documentsItem = useMemo(
 		() => navItems.find((item) => item.url === "#documents" || item.url.endsWith("/documents")),
 		[navItems]
@@ -250,36 +226,8 @@ export function Sidebar({
 							tooltipContent={isCollapsed ? t("chats") || "Chats" : undefined}
 						/>
 					)}
-					{automationsItem && (
-						<SidebarButton
-							icon={automationsItem.icon}
-							label={automationsItem.title}
-							onClick={() => onNavItemClick?.(automationsItem)}
-							isCollapsed={isCollapsed}
-							isActive={automationsItem.isActive}
-							tooltipContent={isCollapsed ? automationsItem.title : undefined}
-						/>
-					)}
-					{artifactsItem && (
-						<SidebarButton
-							icon={artifactsItem.icon}
-							label={artifactsItem.title}
-							onClick={() => onNavItemClick?.(artifactsItem)}
-							isCollapsed={isCollapsed}
-							isActive={artifactsItem.isActive}
-							tooltipContent={isCollapsed ? artifactsItem.title : undefined}
-						/>
-					)}
-					{connectorsItem && (
-						<SidebarButton
-							icon={connectorsItem.icon}
-							label={connectorsItem.title}
-							onClick={() => onNavItemClick?.(connectorsItem)}
-							isCollapsed={isCollapsed}
-							isActive={connectorsItem.isActive}
-							tooltipContent={isCollapsed ? connectorsItem.title : undefined}
-						/>
-					)}
+					{/* Automations, Artifacts, Connectors and Playground are hidden in this
+					    deployment: chat answers only from the indexed documents. */}
 					{documentsItem && (
 						<SidebarButton
 							icon={documentsItem.icon}
@@ -288,17 +236,6 @@ export function Sidebar({
 							isCollapsed={isCollapsed}
 							isActive={documentsItem.isActive}
 							tooltipContent={isCollapsed ? documentsItem.title : undefined}
-						/>
-					)}
-					{playgroundItem && (
-						<SidebarButton
-							icon={playgroundItem.icon}
-							label={playgroundItem.title}
-							onClick={() => (onPlaygroundItemClick ?? onNavItemClick)?.(playgroundItem)}
-							isCollapsed={isCollapsed}
-							isActive={isPlaygroundSidebarOpen ?? playgroundItem.isActive}
-							badge={<SidebarButtonBadge>New</SidebarButtonBadge>}
-							tooltipContent={isCollapsed ? playgroundItem.title : undefined}
 						/>
 					)}
 				</div>
@@ -376,16 +313,8 @@ export function Sidebar({
 				{!isCollapsed && (
 					<div className="flex shrink-0 flex-col gap-0.5 py-1.5">
 						<SidebarImportActions />
-						<ConnectAgentDialog className="w-[calc(100%-1rem)]" />
 					</div>
 				)}
-
-				<SidebarUsageFooter
-					pageUsage={pageUsage}
-					isCollapsed={isCollapsed}
-					hasNavSectionAbove={footerNavItems.length > 0 || !isCollapsed}
-					onNavigate={onNavigate}
-				/>
 
 				{renderUserProfile && (
 					<SidebarUserProfile
@@ -432,86 +361,5 @@ function SidebarImportActions() {
 				/>
 			)}
 		</>
-	);
-}
-
-function SidebarUsageFooter({
-	pageUsage,
-	isCollapsed,
-	hasNavSectionAbove = false,
-	onNavigate,
-}: {
-	pageUsage?: PageUsage;
-	isCollapsed: boolean;
-	hasNavSectionAbove?: boolean;
-	onNavigate?: () => void;
-}) {
-	const params = useParams();
-	const workspaceId = getWorkspaceIdParam(params) ?? "";
-	const isAnonymous = useIsAnonymous();
-
-	if (isCollapsed) return null;
-
-	const containerClass = cn("px-3 py-3 space-y-3", hasNavSectionAbove && "border-t");
-
-	if (isAnonymous) {
-		return (
-			<div className={containerClass}>
-				{pageUsage && (
-					<div className="space-y-1.5">
-						<div className="flex justify-between items-center text-xs">
-							<span className="text-muted-foreground">
-								{pageUsage.pagesUsed.toLocaleString()} / {pageUsage.pagesLimit.toLocaleString()}{" "}
-								tokens
-							</span>
-							<span className="font-medium">
-								{Math.min(
-									(pageUsage.pagesUsed / Math.max(pageUsage.pagesLimit, 1)) * 100,
-									100
-								).toFixed(0)}
-								%
-							</span>
-						</div>
-						<Progress
-							value={Math.min((pageUsage.pagesUsed / Math.max(pageUsage.pagesLimit, 1)) * 100, 100)}
-							className="h-1.5"
-						/>
-					</div>
-				)}
-				<Link
-					href="/register"
-					className="flex items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
-				>
-					Create Free Account
-				</Link>
-			</div>
-		);
-	}
-
-	return (
-		<div className={containerClass}>
-			<CreditBalanceDisplay />
-			<div className="relative grid grid-cols-2 before:absolute before:inset-y-1 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border">
-				<Link
-					href={`/dashboard/${workspaceId}/earn-credits`}
-					onClick={onNavigate}
-					className="group relative z-10 mx-0.5 flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-				>
-					<Zap className="h-3 w-3 shrink-0" />
-					<span className="truncate">Earn</span>
-					<SidebarButtonBadge className="h-4 px-1 text-[10px] bg-emerald-600 text-white hover:bg-emerald-600">
-						FREE
-					</SidebarButtonBadge>
-				</Link>
-				<Link
-					href={`/dashboard/${workspaceId}/buy-more`}
-					onClick={onNavigate}
-					className="group relative z-10 mx-0.5 flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-				>
-					<CreditCard className="h-3 w-3 shrink-0" />
-					<span className="truncate">Buy</span>
-				</Link>
-			</div>
-		</div>
 	);
 }

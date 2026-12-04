@@ -121,20 +121,17 @@ export default function RootLayout({
 				<WebSiteJsonLd />
 				<SoftwareApplicationJsonLd />
 			</head>
-			<body className={cn("font-sans bg-[#141414] antialiased h-full w-full")}>
+			<body className={cn("font-sans bg-background antialiased h-full w-full")}>
 				<PostHogProvider>
 					<LocaleProvider>
 						<I18nProvider>
-							{/* Dark is the only supported palette. storageKey is bumped off "theme"
-							    so a "light" value saved by the removed toggle cannot come back
-							    through resolvedTheme and leave Monaco, toasts and code blocks
-							    light on a dark page. */}
+							{/* Dark by default; Light and System can be picked from the
+							    profile menu (Tema). */}
 							<ThemeProvider
 								attribute="class"
-								enableSystem={false}
+								enableSystem
 								disableTransitionOnChange
 								defaultTheme="dark"
-								forcedTheme="dark"
 								storageKey="surfsense-theme"
 							>
 								<PlatformProvider>

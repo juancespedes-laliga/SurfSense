@@ -13,7 +13,7 @@ import {
 	type ValidationFieldError,
 } from "../error";
 
-enum ResponseType {
+export enum ResponseType {
 	JSON = "json",
 	TEXT = "text",
 	BLOB = "blob",

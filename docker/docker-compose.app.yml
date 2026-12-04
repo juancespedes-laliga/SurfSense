@@ -30,10 +30,29 @@ x-backend-env: &backend-env
   FILE_STORAGE_LOCAL_PATH: /app/.local_object_store
   OPENSANDBOX_DOMAIN: opensandbox-server:8080
 
+# Shared folders are added by address from the web (Documentos -> Carpetas
+# compartidas) and mounted on demand under /mnt/red by every container that
+# reads them (app/services/carpetas_red.py). Mounting needs these capabilities;
+# the domain account comes from docker/.env (git-ignored).
+x-montaje-red: &montaje-red
+  cap_add:
+    - SYS_ADMIN
+    - DAC_READ_SEARCH
+  security_opt:
+    - apparmor:unconfined
+
+x-cuenta-red: &cuenta-red
+  COMPARTIDA_USUARIO: ${COMPARTIDA_USUARIO:-}
+  COMPARTIDA_CLAVE: ${COMPARTIDA_CLAVE:-}
+  COMPARTIDA_DOMINIO: ${COMPARTIDA_DOMINIO:-}
+
 x-backend-volumes: &backend-volumes
   - ../surfsense_backend/app:/app/app
   # Same folder the host-run backend used, so uploaded files carry over.
   - ../surfsense_backend/.local_object_store:/app/.local_object_store
+  # Uploaded files are saved here by the API and read by the workers
+  # (TMPDIR=/shared_tmp in the image), so they must share the same volume.
+  - shared_temp:/shared_tmp
 
 services:
   migrations:
@@ -83,14 +102,14 @@ services:
     volumes:
       - ../surfsense_backend/app:/app/app
       - ../surfsense_backend/.local_object_store:/app/.local_object_store
-      # Network share (read-only) so the worker can read the synced documents.
-      - compartida:/mnt/compartida:ro
+      - shared_temp:/shared_tmp
     env_file:
       - ../surfsense_backend/.env
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    <<: *montaje-red
     environment:
-      <<: *backend-env
+      <<: [*backend-env, *cuenta-red]
       CELERY_QUEUES: surfsense,surfsense.connectors
       # 2 slots: a folder sync waits in one while its files are indexed by
       # celery_worker_archivos, and uploads/other tasks still run in the other.
@@ -116,13 +135,14 @@ services:
       - ../surfsense_backend/app:/app/app
       - ../surfsense_backend/.local_object_store:/app/.local_object_store
       - ../surfsense_backend/scripts/iniciar_worker_archivos.sh:/app/scripts/iniciar_worker_archivos.sh:ro
-      - compartida:/mnt/compartida:ro
+      - shared_temp:/shared_tmp
     env_file:
       - ../surfsense_backend/.env
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    <<: *montaje-red
     environment:
-      <<: *backend-env
+      <<: [*backend-env, *cuenta-red]
       NUCLEOS_LIBRES: ${NUCLEOS_LIBRES:-2}
       ARCHIVOS_PROCESOS: ${ARCHIVOS_PROCESOS:-}
     # Keeps an out-of-memory kill inside this container (the file's task is
@@ -178,26 +198,19 @@ services:
     command: ["python", "scripts/sincronizar_carpeta.py"]
     volumes:
       - ../surfsense_backend/scripts:/app/scripts
-      - compartida:/mnt/compartida:ro
+      - ../surfsense_backend/app:/app/app
+      # Holds carpetas_red.json (the list edited from the web) and its status.
+      - ../surfsense_backend/.local_object_store:/app/.local_object_store
+    <<: *montaje-red
     env_file:
       - ../surfsense_backend/.env
     environment:
-      <<: *backend-env
+      <<: [*backend-env, *cuenta-red]
       PYTHONUNBUFFERED: "1"
-      SYNC_CARPETA: ${SYNC_CARPETA:-/mnt/compartida}
     depends_on:
       celery_worker:
         condition: service_started
     restart: unless-stopped
 
-# Network share mounted over SMB/CIFS. Credentials and paths live in docker/.env
-# (git-ignored). Volume options are fixed when the volume is created: after
-# changing them run `docker volume rm surfsense-deps_compartida` (with the
-# containers stopped) so it is recreated.
 volumes:
-  compartida:
-    driver: local
-    driver_opts:
-      type: cifs
-      device: "//${COMPARTIDA_IP}/${COMPARTIDA_RECURSO}"
-      o: "addr=${COMPARTIDA_IP},username=${COMPARTIDA_USUARIO},password=${COMPARTIDA_CLAVE},domain=${COMPARTIDA_DOMINIO},vers=3.0,ro,file_mode=0444,dir_mode=0555"
+  shared_temp:

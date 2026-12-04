@@ -20,6 +20,7 @@ from app.agents.chat.multi_agent_chat.shared.citations.markers import (
     to_frontend_payload,
 )
 from app.db import Document, shielded_async_session
+from app.services.carpetas_red import raiz_de_carpeta
 from app.services.figures import strip_figures
 
 from .figures import cited_numbers, figures_with_citations, tag_figure
@@ -316,6 +317,10 @@ def full_source_path(title: str, metadata: dict[str, Any] | None) -> str:
         return title
     inner = file_path.strip("/\\").replace("/", "\\")
     folder = str(metadata.get("folder_name") or "").strip("/\\")
+    # Folders added by address know their own root ("\\server\share\...\folder").
+    shared_root = raiz_de_carpeta(folder) if folder else None
+    if shared_root:
+        return f"{shared_root}\\{inner}"
     root = _source_root()
     if root:
         # The root already ends in the synced folder ("…\2. SEGURIDAD DEL PACIENTE").
