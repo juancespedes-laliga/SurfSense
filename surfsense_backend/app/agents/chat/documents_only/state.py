@@ -29,6 +29,9 @@ class DocumentsOnlyState(TypedDict):
     figure_candidates: NotRequired[list[str] | None]
     # Candidate figure link → its OCR text, used when the caption is generic.
     figure_ocr: NotRequired[dict[str, str] | None]
+    # Candidate figure link → [document id, chunk position, index in chunk],
+    # for the answer's related images.
+    figure_docs: NotRequired[dict[str, list[int]] | None]
     # Sent by the chat input builder; accepted so the input is not rejected.
     workspace_id: NotRequired[Any]
     request_id: NotRequired[Any]

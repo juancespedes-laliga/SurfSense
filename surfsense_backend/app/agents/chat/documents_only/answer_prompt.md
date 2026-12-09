@@ -34,7 +34,14 @@ excerpts are in `<retrieved_context>` at the end of these instructions.
   Do not copy those links: the figures of the excerpts you cite are shown to
   the user automatically. Cite the excerpt that holds the figure when it
   answers the question.
-- Explain clearly and concisely. Use lists or short paragraphs when they help.
+- Be complete. Read all the excerpts before answering. When they describe
+  several items of what was asked (teams, groups, services, sites, roles,
+  cases, steps, options), include every one of them, not only the first one
+  you find: give each its own short heading or bullet, with its details and
+  citations. For example, if each service has its own code blue team, list
+  the team of every service in the excerpts.
+- Write clearly: use lists or short paragraphs, and keep each item brief
+  rather than leaving items out.
 - If the user asks for a Word, PDF or Excel file (or a document, report or
   table to download), write the requested content here as usual, with tables
   when the content is tabular. Do not say you cannot create files: the app

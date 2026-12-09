@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 import os
 import re
 import unicodedata
@@ -11,7 +12,8 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 from langgraph.runtime import Runtime
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import aliased
 
 from app.agents.chat.multi_agent_chat.shared.citations import load_registry
 from app.agents.chat.multi_agent_chat.shared.retrieval import SearchScope, build_context
@@ -33,6 +35,8 @@ from .follow_section_refs import (
 )
 from .section_tail import with_section_tails
 from .state import DocumentsOnlyState
+
+logger = logging.getLogger(__name__)
 
 # Matches the main agent's search_knowledge_base default; enough for a
 # focused answer while keeping the prompt small for local models.
@@ -226,7 +230,7 @@ def build_retrieve_node(workspace_id: int):
                 hits = await with_section_tails(
                     session, merge_document_hits(hits, follow_hits)
                 )
-            figure_candidates, figure_ocr = await _figure_candidates(
+            figure_candidates, figure_ocr, figure_docs = await _figure_candidates(
                 session, workspace_id=workspace_id, query=query, pinned=pinned
             )
         rendered = await asyncio.to_thread(
@@ -237,6 +241,7 @@ def build_retrieve_node(workspace_id: int):
             "citation_registry": registry,
             "figure_candidates": figure_candidates,
             "figure_ocr": figure_ocr,
+            "figure_docs": figure_docs,
         }
 
     return retrieve
@@ -273,17 +278,24 @@ def _render_within_budget(
 
 # Figure chunks nearest to the question; the answer keeps only those whose
 # caption matches what it cites, so a loose neighbour is harmless.
-_FIGURE_CANDIDATES = 8
+_FIGURE_CANDIDATES = 10
+# A chunk holding only pictures (e.g. the hand-washing steps of a PDF) has no
+# text to match; it is ranked by the closest of its neighbours instead.
+_FIGURE_NEIGHBOURS = 2
 
 
 async def _figure_candidates(
     session: Any, *, workspace_id: int, query: str, pinned: Any
-) -> tuple[list[str], dict[str, str]]:
+) -> tuple[list[str], dict[str, str], dict[str, list[int]]]:
     """Figure links from the chunks closest to the question that hold a figure,
-    and the OCR text found right before each (for generic "Figura" captions).
+    the OCR text found right before each (for generic "Figura" captions), and
+    where each one is: ``[document_id, chunk position, index in the chunk]``
+    (for the "related images" of an answer, shown in document order).
 
     A figure usually sits in a chunk of its own (caption + image) that the
-    text search ranks low, even when the cited text is about it.
+    text search ranks low, even when the cited text is about it. Each figure
+    chunk is ranked by the closest chunk within ``_FIGURE_NEIGHBOURS``
+    positions of it in its document, itself included.
     """
     try:
         query_embedding = await asyncio.to_thread(embed_query, query)
@@ -292,7 +304,7 @@ async def _figure_candidates(
         # its ~40 nearest of the whole table. MATERIALIZED stops the planner
         # from pushing the ORDER BY back into the index.
         figure_chunks = (
-            select(Chunk.content, Chunk.embedding)
+            select(Chunk.content, Chunk.document_id, Chunk.position)
             .join(Document, Document.id == Chunk.document_id)
             .where(
                 Document.workspace_id == workspace_id,
@@ -302,24 +314,39 @@ async def _figure_candidates(
         if pinned:
             figure_chunks = figure_chunks.where(Document.id.in_(list(pinned)))
         cte = figure_chunks.cte("figure_chunks").prefix_with("MATERIALIZED")
+        near = aliased(Chunk)
+        distance = (
+            select(func.min(near.embedding.op("<=>")(query_embedding)))
+            .where(
+                near.document_id == cte.c.document_id,
+                near.position.between(
+                    cte.c.position - _FIGURE_NEIGHBOURS,
+                    cte.c.position + _FIGURE_NEIGHBOURS,
+                ),
+            )
+            .scalar_subquery()
+        )
         stmt = (
-            select(cte.c.content)
-            .order_by(cte.c.embedding.op("<=>")(query_embedding))
+            select(cte.c.content, cte.c.document_id, cte.c.position)
+            .order_by(distance)
             .limit(_FIGURE_CANDIDATES)
         )
-        rows = (await session.execute(stmt)).scalars().all()
+        rows = (await session.execute(stmt)).all()
     except Exception:
         # Figures are an extra; never break the search.
-        return [], {}
+        logger.exception("[documents_only] figure candidates failed")
+        return [], {}, {}
     figures: list[str] = []
     ocr: dict[str, str] = {}
-    for content in rows:
-        for figure in FIGURE_MARKDOWN_RE.findall(content):
+    places: dict[str, list[int]] = {}
+    for content, document_id, position in rows:
+        for index, figure in enumerate(FIGURE_MARKDOWN_RE.findall(content)):
             if figure not in figures:
                 figures.append(figure)
+                places[figure] = [document_id, position, index]
         for figure, text in ocr_texts(content).items():
             ocr.setdefault(figure, text)
-    return figures, ocr
+    return figures, ocr, places
 
 
 __all__ = ["build_retrieve_node", "is_follow_up", "latest_question"]

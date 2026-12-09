@@ -24,9 +24,15 @@ from app.services.carpetas_red import raiz_de_carpeta
 from app.services.figures import strip_figures
 
 from .figures import (
+    RELATED_HEADING,
+    RELATED_NOTE,
+    REQUESTED_NOTE,
     cited_numbers,
     figures_with_citations,
+    is_image_request,
     passages_by_citation,
+    related_figures,
+    requested_figures,
     tag_figure,
 )
 from .explain import DOCS_HEADING as EXPLAIN_DOCS_HEADING
@@ -93,6 +99,12 @@ _OLD_CITATION = re.compile(r"\s?\[(?:citation:[^\]\n]+|\d+(?:\s*[,;-]\s*\d+)*)\]
 _SOURCES_LABEL = ("**Fuente:**", "**Fuentes:**")
 _SOURCES_FOOTER = re.compile(r"\n*---\n\*\*Fuentes?:\*\*.*\Z", re.DOTALL)
 NOT_FROM_DOCUMENTS_NOTE = "_(Esta respuesta no proviene de tus documentos.)_"
+# Asked for an image the excerpts' text does not describe, but a related
+# picture was found (see documents_only.figures.requested_figures).
+IMAGES_ONLY_ANSWER = (
+    "No encontré en el texto de tus documentos una descripción exacta de lo que "
+    "pides, pero sí imágenes relacionadas."
+)
 
 
 def _plain_text(content: Any) -> str:
@@ -211,16 +223,36 @@ def build_answer_node(llm: Any, workspace_id: int, *, explain: bool = False):
             start_general()
             return await general_task if general_task is not None else ""
 
+        candidates = state.get("figure_candidates")
+        figure_docs = state.get("figure_docs")
+        image_request = is_image_request(question)
+
         async def attachments(docs_text: str) -> str:
-            """Figures of the cited excerpts, then the sources line."""
+            """Figures of the cited excerpts, then the sources line.
+
+            Asked for an image and none fits what the answer cites: the
+            pictures of the document closest to the question, labelled as
+            related, with that document as the source.
+            """
             figures = _figures_markdown(
                 docs_text,
                 retrieved,
-                state.get("figure_candidates"),
+                candidates,
                 registry,
                 state.get("figure_ocr"),
+                figure_docs,
             )
-            return figures + await _sources_markdown(docs_text + figures, registry)
+            sources = await _sources_markdown(docs_text, registry)
+            if image_request and not figures:
+                requested, document_id = requested_figures(candidates, figure_docs, [])
+                if requested:
+                    figures = (
+                        f"\n\n{RELATED_HEADING}\n\n{REQUESTED_NOTE}\n\n"
+                        + "\n\n".join(requested)
+                    )
+                    if not sources and document_id is not None:
+                        sources = await _document_source_line(document_id)
+            return figures + sources
 
         async def whole_answer(raw: str, *, check: bool) -> str:
             """The answer checked all at once, shown in one go."""
@@ -236,6 +268,14 @@ def build_answer_node(llm: Any, workspace_id: int, *, explain: bool = False):
                     NOT_IN_DOCUMENTS,
                     EXPLAIN_NOT_COVERED,
                 )
+                # Pictures carry no text the model can read, so it may say the
+                # documents hold no image when one is there.
+                if (
+                    image_request
+                    and not is_substantive(text)
+                    and requested_figures(candidates, figure_docs, [])[0]
+                ):
+                    text, covered = IMAGES_ONLY_ANSWER, True
             if covered:
                 text += await attachments(text)
             general = await general_text() if explaining else ""
@@ -350,8 +390,10 @@ def _figures_markdown(
     candidates: list[str] | None = None,
     registry: Any = None,
     ocr: dict[str, str] | None = None,
+    figure_docs: dict[str, int] | None = None,
 ) -> str:
-    """Markdown for the figures of the excerpts the answer cites ("" if none).
+    """Markdown for the figures of the excerpts the answer cites ("" if none),
+    then, under their own label, related figures from the cited documents.
 
     Done here rather than asked of the model: a local model often mangles long
     image links. Each figure is tagged with its citation's marker payload so
@@ -360,11 +402,25 @@ def _figures_markdown(
     if not text or not context:
         return ""
     figures = []
+    matched = []
     for figure, n in figures_with_citations(text, context, candidates, ocr):
+        matched.append(figure)
         entry = registry.resolve(n) if registry is not None else None
         payload = to_frontend_payload(entry) if entry else None
         figures.append(tag_figure(figure, str(payload)) if payload else figure)
-    return "\n\n" + "\n\n".join(figures) if figures else ""
+    out = "\n\n" + "\n\n".join(figures) if figures else ""
+
+    cited_documents: set[int] = set()
+    if registry is not None:
+        for n in cited_numbers(text):
+            entry = registry.resolve(n)
+            doc_id = (getattr(entry, "locator", None) or {}).get("document_id")
+            if isinstance(doc_id, int):
+                cited_documents.add(doc_id)
+    related = related_figures(candidates, matched, text, figure_docs, cited_documents)
+    if related:
+        out += f"\n\n{RELATED_HEADING}\n\n{RELATED_NOTE}\n\n" + "\n\n".join(related)
+    return out
 
 
 def _source_root() -> str | None:
@@ -421,6 +477,26 @@ async def _document_paths(document_ids: list[int]) -> dict[int, str]:
     except Exception:
         logger.exception("[documents_only] could not read source paths")
         return {}
+
+
+async def _document_source_line(document_id: int) -> str:
+    """The sources line for one document, by id ("" if it cannot be read)."""
+    try:
+        async with shielded_async_session() as session:
+            row = (
+                await session.execute(
+                    select(Document.title, Document.document_metadata).where(
+                        Document.id == document_id
+                    )
+                )
+            ).first()
+    except Exception:
+        logger.exception("[documents_only] could not read document %s", document_id)
+        return ""
+    if row is None or not row.title:
+        return ""
+    link = _source_link(row.title, full_source_path(row.title, row.document_metadata))
+    return f"\n\n---\n{_SOURCES_LABEL[0]} {link}"
 
 
 _SOURCE_HREF_PREFIX = "#fuente:"
