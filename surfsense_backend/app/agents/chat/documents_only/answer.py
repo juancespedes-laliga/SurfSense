@@ -23,13 +23,19 @@ from app.db import Document, shielded_async_session
 from app.services.carpetas_red import raiz_de_carpeta
 from app.services.figures import strip_figures
 
-from .figures import cited_numbers, figures_with_citations, tag_figure
+from .figures import (
+    cited_numbers,
+    figures_with_citations,
+    passages_by_citation,
+    tag_figure,
+)
+from .explain import DOCS_HEADING as EXPLAIN_DOCS_HEADING
 from .explain import GENERAL_NOTE as EXPLAIN_GENERAL_NOTE
 from .explain import GENERAL_PROMPT as EXPLAIN_GENERAL_PROMPT
 from .explain import NOT_COVERED as EXPLAIN_NOT_COVERED
 from .explain import compose as compose_explanation
-from .explain import safe_general_text, split_sections
-from .grounding import NOT_IN_DOCUMENTS, ground_answer
+from .explain import general_section, safe_general_text, split_sections
+from .grounding import NOT_IN_DOCUMENTS, ground_answer, is_substantive
 from .models import load_small_llm, load_vision_llm
 from .retrieve import is_follow_up, latest_question
 from .routing import is_meta_question, latest_images
@@ -187,41 +193,107 @@ def build_answer_node(llm: Any, workspace_id: int, *, explain: bool = False):
             HumanMessage(content=content),
         ]
         retrieved = state.get("retrieved_context")
-        # Drafted out of the user's sight (the stream skips internal-tagged
-        # calls): every sentence is checked against the excerpts first, and
-        # only what they back up is shown. Statements about attached images
-        # cannot be checked against documents, so those answers pass as-is.
-        draft = model.ainvoke(
-            prompt, config={"tags": [_INTERNAL_TAG, "documents-only-draft"]}
-        )
-        if explaining:
-            # The documents part is the same answer as in "Documentos" mode;
-            # the general part is its own call, run alongside, that never
-            # sees the excerpts (see explain.GENERAL_PROMPT).
-            reply, general = await asyncio.gather(
-                draft, _general_explanation(llm, messages, question)
-            )
-        else:
-            reply, general = await draft, ""
-        text = clean_model_text(_plain_text(reply.content))
-        covered = True
-        if not images:
-            text, dropped = ground_answer(text, retrieved)
-            if dropped:
-                logger.info("[documents_only] dropped %d unsupported sentence(s)", dropped)
-            covered = bool(text) and text not in (NOT_IN_DOCUMENTS, EXPLAIN_NOT_COVERED)
         registry = load_registry(state)
-        if covered:
-            text += _figures_markdown(
-                text, retrieved, state.get("figure_candidates"), registry
+        config = {"tags": [_INTERNAL_TAG, "documents-only-draft"]}
+        # "Explicar": the general part is its own call that never sees the
+        # excerpts (see explain.GENERAL_PROMPT). Started once the documents
+        # call is streaming, so a one-at-a-time Ollama serves that one first.
+        general_task: asyncio.Task[str] | None = None
+
+        def start_general() -> None:
+            nonlocal general_task
+            if explaining and general_task is None:
+                general_task = asyncio.create_task(
+                    _general_explanation(llm, messages, question)
+                )
+
+        async def general_text() -> str:
+            start_general()
+            return await general_task if general_task is not None else ""
+
+        async def attachments(docs_text: str) -> str:
+            """Figures of the cited excerpts, then the sources line."""
+            figures = _figures_markdown(
+                docs_text,
+                retrieved,
+                state.get("figure_candidates"),
+                registry,
+                state.get("figure_ocr"),
             )
-            text += await _sources_markdown(text, registry)
-        if explaining and (general or not covered):
-            # Documents part first (checked, cited), then the general
-            # explanation under its own heading, marked as not from documents.
-            text = compose_explanation(text, general, covered)
-        await _stream_to_chat(text)
-        reply.content = text
+            return figures + await _sources_markdown(docs_text + figures, registry)
+
+        async def whole_answer(raw: str, *, check: bool) -> str:
+            """The answer checked all at once, shown in one go."""
+            text = clean_model_text(raw)
+            covered = True
+            if check:
+                text, dropped = ground_answer(text, retrieved)
+                if dropped:
+                    logger.info(
+                        "[documents_only] dropped %d unsupported sentence(s)", dropped
+                    )
+                covered = bool(text) and text not in (
+                    NOT_IN_DOCUMENTS,
+                    EXPLAIN_NOT_COVERED,
+                )
+            if covered:
+                text += await attachments(text)
+            general = await general_text() if explaining else ""
+            if explaining and (general or not covered):
+                # Documents part first (checked, cited), then the general
+                # explanation under its own heading, marked as not from documents.
+                text = compose_explanation(text, general, covered)
+            await _stream_to_chat(text)
+            return text
+
+        if images:
+            # Statements about attached images cannot be checked against the
+            # documents, so those answers pass as they are.
+            reply = await model.ainvoke(prompt, config=config)
+            reply.content = await whole_answer(_plain_text(reply.content), check=False)
+            return {"messages": [reply]}
+
+        # Drafted out of the user's sight (the stream skips internal-tagged
+        # calls) and shown paragraph by paragraph as each one is checked
+        # against the excerpts: only what they back up reaches the user.
+        streamer = (
+            _CheckedStream(retrieved, lead=f"{EXPLAIN_DOCS_HEADING}\n\n" if explaining else "")
+            if retrieved and passages_by_citation(retrieved)
+            else None
+        )
+        raw = ""
+        final: Any = None
+        async for chunk in model.astream(prompt, config=config):
+            start_general()
+            piece = _chunk_text(chunk.content)
+            raw += piece
+            final = chunk if final is None else final + chunk
+            if streamer is not None and piece:
+                await streamer.feed(piece)
+
+        if streamer is not None:
+            docs_text = await streamer.finish()
+            if streamer.dropped:
+                logger.info(
+                    "[documents_only] dropped %d unsupported sentence(s)", streamer.dropped
+                )
+        if streamer is not None and streamer.started:
+            tail = await attachments(docs_text)
+            if explaining:
+                tail += general_section(await general_text(), True)
+            await _stream_to_chat(tail)
+            text = streamer.lead + docs_text + tail
+        else:
+            # Nothing of substance was backed up (or no excerpts at all):
+            # check the whole draft as one answer, as before streaming.
+            text = await whole_answer(raw, check=True)
+
+        reply = AIMessage(
+            content=text,
+            id=getattr(final, "id", None),
+            response_metadata=getattr(final, "response_metadata", None) or {},
+            usage_metadata=getattr(final, "usage_metadata", None),
+        )
         return {"messages": [reply]}
 
     return answer
@@ -277,6 +349,7 @@ def _figures_markdown(
     context: str | None,
     candidates: list[str] | None = None,
     registry: Any = None,
+    ocr: dict[str, str] | None = None,
 ) -> str:
     """Markdown for the figures of the excerpts the answer cites ("" if none).
 
@@ -287,7 +360,7 @@ def _figures_markdown(
     if not text or not context:
         return ""
     figures = []
-    for figure, n in figures_with_citations(text, context, candidates):
+    for figure, n in figures_with_citations(text, context, candidates, ocr):
         entry = registry.resolve(n) if registry is not None else None
         payload = to_frontend_payload(entry) if entry else None
         figures.append(tag_figure(figure, str(payload)) if payload else figure)
@@ -403,6 +476,88 @@ async def _stream_to_chat(text: str) -> None:
         return
     streamer = GenericFakeChatModel(messages=iter([AIMessage(content=text)]))
     await streamer.ainvoke([HumanMessage(content="answer")])
+
+
+def _chunk_text(content: Any) -> str:
+    """Text of one streamed chunk, spaces kept (unlike ``_plain_text``)."""
+    if isinstance(content, list):
+        return "".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    return str(content or "")
+
+
+# Paragraph break: where a streamed answer can be checked and shown.
+_BLOCK_BREAK = re.compile(r"\n[ \t]*\n")
+
+
+def split_ready(text: str) -> tuple[str, str]:
+    """``(complete paragraphs, rest still being written)``.
+
+    A paragraph ending in ":" ("Siga estos pasos:") waits for the one after
+    it: checked alone, a lead-in whose list is still unwritten is dropped.
+    """
+    cut = start = 0
+    for match in _BLOCK_BREAK.finditer(text):
+        if not text[start : match.start()].rstrip().endswith(":"):
+            cut = match.end()
+        start = match.end()
+    return text[:cut], text[cut:]
+
+
+class _CheckedStream:
+    """Shows a streamed answer paragraph by paragraph, each checked first.
+
+    Nothing is shown until the checked text says something of substance, so
+    an answer that turns out not to be in the documents is never half shown;
+    when that never happens, ``started`` stays False and the caller checks
+    the whole draft as one answer. ``lead`` goes before the first paragraph.
+    """
+
+    def __init__(self, context: str, lead: str = "") -> None:
+        self._context = context
+        self.lead = lead
+        self._pending = ""
+        self._held: list[str] = []
+        self._shown: list[str] = []
+        self.dropped = 0
+
+    @property
+    def started(self) -> bool:
+        return bool(self._shown)
+
+    async def feed(self, text: str) -> None:
+        self._pending += text
+        ready, self._pending = split_ready(self._pending)
+        if ready.strip():
+            await self._check(ready)
+
+    async def finish(self) -> str:
+        """Check what is left; return the text shown, without ``lead``."""
+        rest, self._pending = self._pending, ""
+        if rest.strip():
+            await self._check(rest)
+        return "\n\n".join(self._shown)
+
+    async def _check(self, raw: str) -> None:
+        piece, dropped = ground_answer(
+            clean_model_text(raw), self._context, whole_answer=False
+        )
+        self.dropped += dropped
+        if not piece:
+            return
+        if self.started:
+            await _stream_to_chat(f"\n\n{piece}")
+            self._shown.append(piece)
+            return
+        self._held.append(piece)
+        held = "\n\n".join(self._held)
+        if is_substantive(held):
+            await _stream_to_chat(self.lead + held)
+            self._shown.append(held)
+            self._held = []
 
 
 def build_small_talk_node(llm: Any, workspace_id: int):

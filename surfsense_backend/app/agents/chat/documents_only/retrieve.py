@@ -25,6 +25,7 @@ from app.services.figures import FIGURE_MARKDOWN_RE, FIGURES_URL_PREFIX
 from app.services.reranker_service import RerankerService
 from app.utils.query_embedding import embed_query
 
+from .figures import ocr_texts
 from .follow_section_refs import (
     documents_needing_follow_up,
     follow_up_query,
@@ -225,7 +226,7 @@ def build_retrieve_node(workspace_id: int):
                 hits = await with_section_tails(
                     session, merge_document_hits(hits, follow_hits)
                 )
-            figure_candidates = await _figure_candidates(
+            figure_candidates, figure_ocr = await _figure_candidates(
                 session, workspace_id=workspace_id, query=query, pinned=pinned
             )
         rendered = await asyncio.to_thread(
@@ -235,6 +236,7 @@ def build_retrieve_node(workspace_id: int):
             "retrieved_context": rendered,
             "citation_registry": registry,
             "figure_candidates": figure_candidates,
+            "figure_ocr": figure_ocr,
         }
 
     return retrieve
@@ -276,8 +278,9 @@ _FIGURE_CANDIDATES = 8
 
 async def _figure_candidates(
     session: Any, *, workspace_id: int, query: str, pinned: Any
-) -> list[str]:
-    """Figure links from the chunks closest to the question that hold a figure.
+) -> tuple[list[str], dict[str, str]]:
+    """Figure links from the chunks closest to the question that hold a figure,
+    and the OCR text found right before each (for generic "Figura" captions).
 
     A figure usually sits in a chunk of its own (caption + image) that the
     text search ranks low, even when the cited text is about it.
@@ -307,13 +310,16 @@ async def _figure_candidates(
         rows = (await session.execute(stmt)).scalars().all()
     except Exception:
         # Figures are an extra; never break the search.
-        return []
+        return [], {}
     figures: list[str] = []
+    ocr: dict[str, str] = {}
     for content in rows:
         for figure in FIGURE_MARKDOWN_RE.findall(content):
             if figure not in figures:
                 figures.append(figure)
-    return figures
+        for figure, text in ocr_texts(content).items():
+            ocr.setdefault(figure, text)
+    return figures, ocr
 
 
 __all__ = ["build_retrieve_node", "is_follow_up", "latest_question"]

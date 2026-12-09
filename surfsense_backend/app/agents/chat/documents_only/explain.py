@@ -103,22 +103,25 @@ def compose(documents_part: str, general_part: str, covered: bool) -> str:
 
     ``documents_part`` already carries its figures and sources line.
     """
-    if covered:
-        out = f"{DOCS_HEADING}\n\n{documents_part}"
-        heading = EXTRA_HEADING
-    else:
-        out = NOT_COVERED
-        heading = GENERAL_HEADING
-    if general_part:
-        out += f"\n\n{heading}\n\n{GENERAL_NOTE}\n\n{general_part}"
-    return out
+    out = f"{DOCS_HEADING}\n\n{documents_part}" if covered else NOT_COVERED
+    return out + general_section(general_part, covered)
+
+
+def general_section(general_part: str, covered: bool) -> str:
+    """The marked general part that follows the documents part ("" if none)."""
+    if not general_part:
+        return ""
+    heading = EXTRA_HEADING if covered else GENERAL_HEADING
+    return f"\n\n{heading}\n\n{GENERAL_NOTE}\n\n{general_part}"
 
 
 __all__ = [
+    "DOCS_HEADING",
     "GENERAL_NOTE",
     "GENERAL_PROMPT",
     "NOT_COVERED",
     "compose",
+    "general_section",
     "is_explanation_request",
     "safe_general_text",
     "split_sections",

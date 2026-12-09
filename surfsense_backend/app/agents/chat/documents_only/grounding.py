@@ -95,12 +95,25 @@ def _supported(
     return _support(words, all_stems) >= SUPPORT_UNCITED
 
 
-def ground_answer(answer: str, context: str | None) -> tuple[str, int]:
+def is_substantive(text: str) -> bool:
+    """True when ``text`` says something of substance from the documents, not
+    only headings or connectives, nor that the documents do not cover it."""
+    return len(_stems(_CITATION.sub(" ", text))) >= _MIN_WORDS * 2 and not _ABSENCE.search(
+        _fold(text)
+    )
+
+
+def ground_answer(
+    answer: str, context: str | None, *, whole_answer: bool = True
+) -> tuple[str, int]:
     """Return ``(answer without unsupported sentences, how many were dropped)``.
 
     Works block by block (paragraphs, list items) so the layout survives; a
     sentence with no citation of its own is checked against the citations of
     its block. With no excerpts at all, nothing can back the answer.
+
+    ``whole_answer=False`` checks one piece of an answer being streamed: what
+    is left is returned as is, never replaced by ``NOT_IN_DOCUMENTS``.
     """
     passages = {n: _stems(text) for n, text in passages_by_citation(context or "").items()}
     if not passages:
@@ -136,7 +149,8 @@ def ground_answer(answer: str, context: str | None) -> tuple[str, int]:
     # Only headings or connectives left: nothing of substance was supported,
     # unless what is left says plainly what the documents do not cover.
     if (
-        dropped
+        whole_answer
+        and dropped
         and len(_stems(_CITATION.sub(" ", text))) < _MIN_WORDS * 2
         and not _ABSENCE.search(_fold(text))
     ):
@@ -144,4 +158,4 @@ def ground_answer(answer: str, context: str | None) -> tuple[str, int]:
     return text, dropped
 
 
-__all__ = ["NOT_IN_DOCUMENTS", "ground_answer"]
+__all__ = ["NOT_IN_DOCUMENTS", "ground_answer", "is_substantive"]

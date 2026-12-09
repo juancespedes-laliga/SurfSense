@@ -27,6 +27,8 @@ class DocumentsOnlyState(TypedDict):
     # Figure links near the question, offered to the answer when their caption
     # matches what it cites (see documents_only.figures).
     figure_candidates: NotRequired[list[str] | None]
+    # Candidate figure link → its OCR text, used when the caption is generic.
+    figure_ocr: NotRequired[dict[str, str] | None]
     # Sent by the chat input builder; accepted so the input is not rejected.
     workspace_id: NotRequired[Any]
     request_id: NotRequired[Any]
