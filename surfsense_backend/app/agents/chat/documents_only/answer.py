@@ -419,7 +419,9 @@ def _figures_markdown(
                 cited_documents.add(doc_id)
     related = related_figures(candidates, matched, text, figure_docs, cited_documents)
     if related:
-        out += f"\n\n{RELATED_HEADING}\n\n{RELATED_NOTE}\n\n" + "\n\n".join(related)
+        # Heading and note on one line, figures in one paragraph: the chat
+        # shows them as a single gallery under a compact label.
+        out += f"\n\n{RELATED_HEADING} · {RELATED_NOTE}\n\n" + "\n".join(related)
     return out
 
 

@@ -40,6 +40,18 @@ excerpts are in `<retrieved_context>` at the end of these instructions.
   you find: give each its own short heading or bullet, with its details and
   citations. For example, if each service has its own code blue team, list
   the team of every service in the excerpts.
+- An excerpt may start with a line like `(Sección: 4.3. … › 4.3.2. … Servicio
+  de Resonancia)`: it names the section the excerpt belongs to. Use it to know
+  which service, site or case each list is for. Never merge lists from
+  different sections into one list: a role filled by different people in
+  different sections must stay under each section. Do not copy the label line
+  itself; write the section's name in your own heading.
+- When the answer is different for each section (each service has its own
+  team, each site its own steps), open with one sentence saying so and how
+  many there are, for example "No hay un solo equipo: el protocolo define uno
+  para cada uno de los 4 servicios del centro.". Then give each section its
+  own heading followed by its list. If the lists share the same roles, you may
+  add a table with one row per role and one column per section.
 - Write clearly: use lists or short paragraphs, and keep each item brief
   rather than leaving items out.
 - If the user asks for a Word, PDF or Excel file (or a document, report or

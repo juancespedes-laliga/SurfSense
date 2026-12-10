@@ -12,7 +12,16 @@ import { ExternalLinkIcon, FileIcon, Folder as FolderIcon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { useTheme } from "next-themes";
-import { createContext, memo, type ReactNode, useCallback, useContext, useRef } from "react";
+import {
+	Children,
+	createContext,
+	isValidElement,
+	memo,
+	type ReactNode,
+	useCallback,
+	useContext,
+	useRef,
+} from "react";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -32,9 +41,9 @@ import {
 	TableRow,
 } from "@/components/ui/table";
 import { useElectronAPI } from "@/hooks/use-platform";
-import { FigureImage } from "@/components/figures/figure-image";
+import { FigureGallery, FigureImage } from "@/components/figures/figure-image";
 import { SourceLink, sourcePathFromHref } from "@/components/sources/source-link";
-import { placeFiguresNearCitations, resolveFigureSrc } from "@/lib/figures";
+import { FIGURES_PATH_PREFIX, placeFiguresNearCitations, resolveFigureSrc } from "@/lib/figures";
 import { documentsApiService } from "@/lib/apis/documents-api.service";
 import { getVirtualPathDisplay } from "@/lib/chat/virtual-path-display";
 import { type CitationUrlMap, preprocessCitationMarkdown } from "@/lib/citations/citation-parser";
@@ -180,6 +189,25 @@ function isVirtualFilePathToken(value: string): boolean {
 	const normalized = value.replace(/\/+$/, "");
 	const segments = normalized.split("/").filter(Boolean);
 	return segments.length >= 2;
+}
+
+/**
+ * Number of figures when a paragraph holds only document figures (and the
+ * line breaks between them); 0 otherwise.
+ */
+function figureOnlyCount(children: ReactNode): number {
+	let count = 0;
+	for (const child of Children.toArray(children)) {
+		if (typeof child === "string") {
+			if (child.trim() !== "") return 0;
+			continue;
+		}
+		if (!isValidElement<{ src?: unknown }>(child)) return 0;
+		const src = child.props.src;
+		if (typeof src !== "string" || !src.startsWith(FIGURES_PATH_PREFIX)) return 0;
+		count += 1;
+	}
+	return count;
 }
 
 function isStandaloneDocumentsPathText(node: ReactNode): string | null {
@@ -384,6 +412,11 @@ const defaultComponents = memoizeMarkdownComponents({
 	},
 	p: function P({ className, children, ...props }) {
 		const urlMap = useCitationUrlMap();
+		const figures = figureOnlyCount(children);
+		if (figures > 0) {
+			// A paragraph of only document figures: one gallery, not a column.
+			return <FigureGallery count={figures}>{children}</FigureGallery>;
+		}
 		const standalonePath = isStandaloneDocumentsPathText(children);
 		return (
 			<p className={cn("aui-md-p mt-5 mb-5 leading-7 first:mt-0 last:mb-0", className)} {...props}>

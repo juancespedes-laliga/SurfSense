@@ -23,6 +23,40 @@ const FENCE = /^\s*(```|~~~)/;
  * Untagged figures and figures whose citation is not found stay where they are.
  */
 export function placeFiguresNearCitations(markdown: string): string {
+	return groupFigureRuns(placeTaggedFigures(markdown));
+}
+
+// Any figure line, tagged or not: ![caption](/api/v1/figuras/<hash>.png ...)
+const FIGURE_LINE = /^!\[[^\]\n]*\]\(\/api\/v1\/figuras\/[0-9a-f]{64}\.png(?: "[^"\n]*")?\)\s*$/;
+
+/**
+ * Join figures that follow one another (separated only by blank lines) into a
+ * single paragraph, which the chat renders as one gallery of thumbnails
+ * instead of a tall column of separate images.
+ */
+export function groupFigureRuns(markdown: string): string {
+	if (!markdown.includes(FIGURES_PATH_PREFIX)) return markdown;
+	const lines = markdown.split("\n");
+	const out: string[] = [];
+	let inFence = false;
+	let lastWasFigure = false;
+	for (const line of lines) {
+		if (FENCE.test(line)) inFence = !inFence;
+		const isFigure = !inFence && FIGURE_LINE.test(line.trim());
+		if (isFigure && lastWasFigure) {
+			// Drop the blank lines between this figure and the previous one.
+			while (out.length > 0 && out[out.length - 1].trim() === "") out.pop();
+			out.push(line.trim());
+		} else {
+			out.push(isFigure ? line.trim() : line);
+		}
+		if (isFigure) lastWasFigure = true;
+		else if (inFence || line.trim() !== "") lastWasFigure = false;
+	}
+	return out.join("\n");
+}
+
+function placeTaggedFigures(markdown: string): string {
 	if (!markdown.includes('"cita:')) return markdown;
 
 	const lines = markdown.split("\n");
@@ -62,8 +96,10 @@ export function placeFiguresNearCitations(markdown: string): string {
 	const out: string[] = [];
 	blocks.forEach((block, index) => {
 		out.push(block.join("\n"));
-		for (const line of after.get(index) ?? []) out.push(line);
+		const placed = after.get(index);
+		// All figures of one block in one paragraph: a single gallery.
+		if (placed) out.push(placed.join("\n"));
 	});
-	out.push(...unplaced);
+	if (unplaced.length > 0) out.push(unplaced.join("\n"));
 	return out.join("\n\n");
 }

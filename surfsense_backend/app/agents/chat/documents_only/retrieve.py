@@ -33,6 +33,7 @@ from .follow_section_refs import (
     follow_up_query,
     merge_document_hits,
 )
+from .section_context import with_section_context
 from .section_tail import with_section_tails
 from .state import DocumentsOnlyState
 
@@ -230,6 +231,9 @@ def build_retrieve_node(workspace_id: int):
                 hits = await with_section_tails(
                     session, merge_document_hits(hits, follow_hits)
                 )
+            # Last, once every chunk is in: label each with its section and
+            # bring the sibling subsections (one team per service).
+            hits = await with_section_context(session, hits)
             figure_candidates, figure_ocr, figure_docs = await _figure_candidates(
                 session, workspace_id=workspace_id, query=query, pinned=pinned
             )
