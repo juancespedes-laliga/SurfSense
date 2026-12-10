@@ -133,7 +133,7 @@ async def test_retrieve_skips_follow_up_when_hits_have_no_section_refs():
         patch.object(retrieve, "referenced_document_ids", AsyncMock(return_value=[])),
         patch.object(retrieve, "search_chunks", search),
         patch.object(retrieve, "with_section_tails", tails),
-        patch.object(retrieve, "with_section_context", tails),
+        patch.object(retrieve, "with_section_context", AsyncMock(side_effect=lambda _session, h: h)),
         patch.object(retrieve, "build_context", return_value="<retrieved_context/>"),
         patch.object(retrieve, "RerankerService") as reranker_cls,
     ):
@@ -160,7 +160,7 @@ async def test_retrieve_runs_one_scoped_follow_up_when_hits_cite_a_section():
         patch.object(retrieve, "referenced_document_ids", AsyncMock(return_value=[])),
         patch.object(retrieve, "search_chunks", search),
         patch.object(retrieve, "with_section_tails", tails),
-        patch.object(retrieve, "with_section_context", tails),
+        patch.object(retrieve, "with_section_context", AsyncMock(side_effect=lambda _session, h: h)),
         patch.object(retrieve, "build_context", return_value="<retrieved_context/>"),
         patch.object(retrieve, "RerankerService") as reranker_cls,
     ):
